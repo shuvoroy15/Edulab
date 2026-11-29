@@ -8,11 +8,23 @@ import {
   hashToken,
 } from "../utils/token.js";
 
+import {
+  removeProfilePhotoFile,
+} from "../middleware/upload.middleware.js";
+
+import {
+  sendVerificationEmail,
+} from "../services/email.service.js";
+
 // ======================================
 // STUDENT REGISTRATION
 // ======================================
 
 export async function registerStudent(req, res, next) {
+  const uploadedPhotoPath = req.file
+    ? `/uploads/profile-photos/${req.file.filename}`
+    : null;
+
   try {
     const {
       fullName,
@@ -30,6 +42,8 @@ export async function registerStudent(req, res, next) {
     });
 
     if (existingUser) {
+      await removeProfilePhotoFile(uploadedPhotoPath);
+
       return res.status(409).json({
         success: false,
         message: "An account with this email already exists.",
@@ -42,6 +56,8 @@ export async function registerStudent(req, res, next) {
       });
 
       if (existingStudent) {
+        await removeProfilePhotoFile(uploadedPhotoPath);
+
         return res.status(409).json({
           success: false,
           message: "This Student ID is already registered.",
@@ -58,12 +74,14 @@ export async function registerStudent(req, res, next) {
       Date.now() + 24 * 60 * 60 * 1000
     );
 
+    // Create user and verification token in one transaction.
     const user = await prisma.$transaction(async (tx) => {
       const newUser = await tx.user.create({
         data: {
           fullName: fullName.trim(),
           email: normalizedEmail,
           passwordHash,
+          profilePhoto: uploadedPhotoPath,
           studentId: studentId?.trim() || null,
           semester: semester?.trim() || null,
           phone: phone?.trim() || null,
@@ -75,6 +93,7 @@ export async function registerStudent(req, res, next) {
           id: true,
           fullName: true,
           email: true,
+          profilePhoto: true,
           studentId: true,
           semester: true,
           role: true,
@@ -94,19 +113,39 @@ export async function registerStudent(req, res, next) {
       return newUser;
     });
 
-    const response = {
-      success: true,
-      message:
-        "Registration successful. Please verify your email address.",
-      user,
-    };
+    // Send real verification email through Brevo.
+    const verificationUrl =
+      `${process.env.CLIENT_URL}/verify-email?token=${encodeURIComponent(verificationToken)}`;
 
-    if (process.env.NODE_ENV !== "production") {
-      response.developmentVerificationToken = verificationToken;
+    try {
+      await sendVerificationEmail({
+        to: user.email,
+        name: user.fullName,
+        verificationUrl,
+      });
+    } catch (emailError) {
+      console.error(
+        "EDULAB verification email delivery failed:",
+        emailError.message
+      );
+
+      return res.status(503).json({
+        success: false,
+        accountCreated: true,
+        message:
+          "Your account was created, but we could not send the verification email. Please try resending the verification email.",
+      });
     }
 
-    return res.status(201).json(response);
+    return res.status(201).json({
+      success: true,
+      message:
+        "Registration successful. A verification email has been sent to your email address. Please check your inbox.",
+      user,
+    });
   } catch (error) {
+    await removeProfilePhotoFile(uploadedPhotoPath);
+
     if (error.code === "P2002") {
       return res.status(409).json({
         success: false,
@@ -165,18 +204,19 @@ export async function verifyStudentEmail(req, res, next) {
     }
 
     await prisma.$transaction(async (tx) => {
-      const tokenUpdate = await tx.emailVerificationToken.updateMany({
-        where: {
-          id: verificationRecord.id,
-          usedAt: null,
-          expiresAt: {
-            gt: new Date(),
+      const tokenUpdate =
+        await tx.emailVerificationToken.updateMany({
+          where: {
+            id: verificationRecord.id,
+            usedAt: null,
+            expiresAt: {
+              gt: new Date(),
+            },
           },
-        },
-        data: {
-          usedAt: new Date(),
-        },
-      });
+          data: {
+            usedAt: new Date(),
+          },
+        });
 
       if (tokenUpdate.count !== 1) {
         throw new Error("VERIFICATION_TOKEN_ALREADY_USED");
@@ -194,16 +234,102 @@ export async function verifyStudentEmail(req, res, next) {
 
     return res.status(200).json({
       success: true,
-      message: "Email verified successfully. Your account is now active.",
+      message:
+        "Email verified successfully. Your account is now active.",
     });
   } catch (error) {
     if (error.message === "VERIFICATION_TOKEN_ALREADY_USED") {
       return res.status(400).json({
         success: false,
-        message: "This verification token is invalid or has already been used.",
+        message:
+          "This verification token is invalid or has already been used.",
       });
     }
 
+    next(error);
+  }
+}
+
+// ======================================
+// RESEND EMAIL VERIFICATION
+// ======================================
+
+export async function resendVerificationEmail(req, res, next) {
+  try {
+    const email = req.body.email.trim().toLowerCase();
+
+    const genericMessage =
+      "If your account requires verification, a verification email will be sent.";
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+      select: {
+        id: true,
+        email: true,
+        fullName: true,
+        isVerified: true,
+      },
+    });
+
+    if (!user || user.isVerified) {
+      return res.status(200).json({
+        success: true,
+        message: genericMessage,
+      });
+    }
+
+    const verificationToken = generateSecureToken();
+    const tokenHash = hashToken(verificationToken);
+
+    const expiresAt = new Date(
+      Date.now() + 24 * 60 * 60 * 1000
+    );
+
+    await prisma.$transaction(async (tx) => {
+      // Invalidate previous unused verification tokens.
+      await tx.emailVerificationToken.deleteMany({
+        where: {
+          userId: user.id,
+          usedAt: null,
+        },
+      });
+
+      await tx.emailVerificationToken.create({
+        data: {
+          userId: user.id,
+          tokenHash,
+          expiresAt,
+        },
+      });
+    });
+
+    const verificationUrl =
+      `${process.env.CLIENT_URL}/verify-email?token=${encodeURIComponent(verificationToken)}`;
+
+    try {
+      await sendVerificationEmail({
+        to: user.email,
+        name: user.fullName,
+        verificationUrl,
+      });
+    } catch (emailError) {
+      console.error(
+        "EDULAB resend verification email failed:",
+        emailError.message
+      );
+
+      return res.status(503).json({
+        success: false,
+        message:
+          "Unable to send verification email. Please try again later.",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: genericMessage,
+    });
+  } catch (error) {
     next(error);
   }
 }
@@ -287,6 +413,7 @@ export async function loginStudent(req, res, next) {
         id: user.id,
         fullName: user.fullName,
         email: user.email,
+        profilePhoto: user.profilePhoto,
         studentId: user.studentId,
         semester: user.semester,
         role: user.role,
@@ -304,12 +431,12 @@ export async function loginStudent(req, res, next) {
 
 export async function forgotPassword(req, res, next) {
   try {
-    // Email delivery is not configured yet.
-    // Keep this feature disabled in production until SMTP is ready.
+    // Email delivery is not configured for password reset yet.
     if (process.env.NODE_ENV === "production") {
       return res.status(503).json({
         success: false,
-        message: "Password reset service is temporarily unavailable.",
+        message:
+          "Password reset service is temporarily unavailable.",
       });
     }
 
@@ -321,7 +448,6 @@ export async function forgotPassword(req, res, next) {
       },
     });
 
-    // Use a generic response to avoid revealing registered emails.
     if (!user) {
       return res.status(200).json({
         success: true,
@@ -341,13 +467,11 @@ export async function forgotPassword(req, res, next) {
     const resetToken = generateSecureToken();
     const tokenHash = hashToken(resetToken);
 
-    // Reset token expires after 1 hour.
     const expiresAt = new Date(
       Date.now() + 60 * 60 * 1000
     );
 
     await prisma.$transaction(async (tx) => {
-      // Invalidate previous unused reset tokens.
       await tx.passwordResetToken.updateMany({
         where: {
           userId: user.id,
@@ -358,7 +482,6 @@ export async function forgotPassword(req, res, next) {
         },
       });
 
-      // Save only the hashed token.
       await tx.passwordResetToken.create({
         data: {
           userId: user.id,
@@ -374,7 +497,7 @@ export async function forgotPassword(req, res, next) {
         "If an account exists with this email, password reset instructions will be provided.",
     };
 
-    // Development-only token for local testing.
+    // Development-only token.
     if (process.env.NODE_ENV !== "production") {
       response.developmentResetToken = resetToken;
     }
@@ -415,7 +538,8 @@ export async function resetPassword(req, res, next) {
     if (resetRecord.usedAt) {
       return res.status(400).json({
         success: false,
-        message: "This password reset token has already been used.",
+        message:
+          "This password reset token has already been used.",
       });
     }
 
@@ -436,19 +560,19 @@ export async function resetPassword(req, res, next) {
     const newPasswordHash = await bcrypt.hash(newPassword, 12);
 
     await prisma.$transaction(async (tx) => {
-      // Claim the token only if it is still unused and valid.
-      const tokenUpdate = await tx.passwordResetToken.updateMany({
-        where: {
-          id: resetRecord.id,
-          usedAt: null,
-          expiresAt: {
-            gt: new Date(),
+      const tokenUpdate =
+        await tx.passwordResetToken.updateMany({
+          where: {
+            id: resetRecord.id,
+            usedAt: null,
+            expiresAt: {
+              gt: new Date(),
+            },
           },
-        },
-        data: {
-          usedAt: new Date(),
-        },
-      });
+          data: {
+            usedAt: new Date(),
+          },
+        });
 
       if (tokenUpdate.count !== 1) {
         throw new Error("PASSWORD_RESET_TOKEN_ALREADY_USED");
@@ -473,10 +597,61 @@ export async function resetPassword(req, res, next) {
     if (error.message === "PASSWORD_RESET_TOKEN_ALREADY_USED") {
       return res.status(400).json({
         success: false,
-        message: "This password reset token is invalid or has already been used.",
+        message:
+          "This password reset token is invalid or has already been used.",
       });
     }
 
+    next(error);
+  }
+}
+
+// ======================================
+// UPDATE PROFILE PHOTO
+// ======================================
+
+export async function updateProfilePhoto(req, res, next) {
+  const uploadedPhotoPath = req.file
+    ? `/uploads/profile-photos/${req.file.filename}`
+    : null;
+
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "Please select a profile photo.",
+      });
+    }
+
+    const updatedUser = await prisma.user.update({
+      where: {
+        id: req.user.id,
+      },
+      data: {
+        profilePhoto: uploadedPhotoPath,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        profilePhoto: true,
+        phone: true,
+        studentId: true,
+        semester: true,
+        role: true,
+        isVerified: true,
+      },
+    });
+
+    await removeProfilePhotoFile(req.user.profilePhoto);
+
+    return res.status(200).json({
+      success: true,
+      message: "Profile photo updated successfully.",
+      user: updatedUser,
+    });
+  } catch (error) {
+    await removeProfilePhotoFile(uploadedPhotoPath);
     next(error);
   }
 }

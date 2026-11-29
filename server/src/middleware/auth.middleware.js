@@ -1,4 +1,3 @@
-
 import jwt from "jsonwebtoken";
 import prisma from "../config/database.js";
 
@@ -23,13 +22,11 @@ export async function authenticateUser(req, res, next) {
       throw new Error("JWT_SECRET is not configured.");
     }
 
-    // Verify JWT token
     const decoded = jwt.verify(
       token,
       process.env.JWT_SECRET
     );
 
-    // Find current user in database
     const user = await prisma.user.findUnique({
       where: {
         id: decoded.userId,
@@ -38,6 +35,8 @@ export async function authenticateUser(req, res, next) {
         id: true,
         fullName: true,
         email: true,
+        profilePhoto: true,
+        phone: true,
         studentId: true,
         semester: true,
         role: true,
@@ -53,7 +52,6 @@ export async function authenticateUser(req, res, next) {
       });
     }
 
-    // Attach user information to request
     req.user = user;
 
     next();

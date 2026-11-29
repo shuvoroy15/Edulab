@@ -9,14 +9,21 @@ import {
 import {
   registerStudent,
   verifyStudentEmail,
+  resendVerificationEmail,
   loginStudent,
   forgotPassword,
   resetPassword,
+  updateProfilePhoto,
 } from "../controllers/auth.controller.js";
 
 import {
   authenticateUser,
 } from "../middleware/auth.middleware.js";
+
+import {
+  uploadProfilePhoto,
+  removeProfilePhotoFile,
+} from "../middleware/upload.middleware.js";
 
 const router = Router();
 
@@ -76,6 +83,18 @@ const verificationValidation = [
 ];
 
 // ======================================
+// RESEND VERIFICATION VALIDATION
+// ======================================
+
+const resendVerificationValidation = [
+  body("email")
+    .trim()
+    .isEmail()
+    .withMessage("Please provide a valid email address.")
+    .normalizeEmail(),
+];
+
+// ======================================
 // LOGIN VALIDATION
 // ======================================
 
@@ -132,6 +151,12 @@ function validateRequest(req, res, next) {
   const errors = validationResult(req);
 
   if (!errors.isEmpty()) {
+    if (req.file) {
+      removeProfilePhotoFile(
+        `/uploads/profile-photos/${req.file.filename}`
+      );
+    }
+
     return res.status(400).json({
       success: false,
       message: "Validation failed.",
@@ -152,6 +177,7 @@ function validateRequest(req, res, next) {
 // Student Registration
 router.post(
   "/register",
+  uploadProfilePhoto,
   registrationValidation,
   validateRequest,
   registerStudent
@@ -163,6 +189,14 @@ router.post(
   verificationValidation,
   validateRequest,
   verifyStudentEmail
+);
+
+// Resend Verification Email
+router.post(
+  "/resend-verification",
+  resendVerificationValidation,
+  validateRequest,
+  resendVerificationEmail
 );
 
 // Student Login
@@ -185,6 +219,14 @@ router.get(
       user: req.user,
     });
   }
+);
+
+// Update Profile Photo
+router.patch(
+  "/profile/photo",
+  authenticateUser,
+  uploadProfilePhoto,
+  updateProfilePhoto
 );
 
 // Student Logout

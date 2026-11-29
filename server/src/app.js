@@ -1,23 +1,49 @@
-
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
+import path from "path";
+import { fileURLToPath } from "url";
 
 import authRoutes from "./routes/auth.routes.js";
 
 const app = express();
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
 // ======================================
 // SECURITY MIDDLEWARE
 // ======================================
 
-app.use(helmet());
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  })
+);
 
 app.use(cors({
   origin: process.env.CLIENT_URL || "http://localhost:5173",
   credentials: true,
 }));
+
+// ======================================
+// STATIC PROFILE PHOTO FILES
+// ======================================
+
+const uploadsDirectory = path.resolve(
+  __dirname,
+  "../uploads"
+);
+
+app.use(
+  "/uploads",
+  express.static(uploadsDirectory, {
+    index: false,
+    dotfiles: "deny",
+    maxAge: "7d",
+  })
+);
 
 // ======================================
 // BODY & COOKIE PARSER
