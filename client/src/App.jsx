@@ -1,4 +1,3 @@
-
 import React, { useEffect, useRef, useState } from "react";
 import { UserCircle } from "lucide-react";
 
@@ -94,11 +93,24 @@ export default function App() {
     };
   }, []);
 
-  // Open Authentication Page
+  // Open Authentication Popup
   const openAuth = () => {
     setShowAuth(true);
     setMobileMenuOpen(false);
     setProfileMenuOpen(false);
+  };
+
+  // Close Authentication Popup
+  const closeAuth = () => {
+    if (
+      ["/verify-email", "/reset-password"].includes(
+        window.location.pathname
+      )
+    ) {
+      window.history.replaceState({}, document.title, "/");
+    }
+
+    setShowAuth(false);
   };
 
   // Handle Successful Login
@@ -224,47 +236,29 @@ export default function App() {
     );
   }
 
-  // Show Authentication Page
-  if (showAuth) {
-    return (
-      <AuthPage
-        onBack={() => {
-          if (
-            ["/verify-email", "/reset-password"].includes(
-              window.location.pathname
-            )
-          ) {
-            window.history.replaceState(
-              {},
-              document.title,
-              "/"
-            );
-          }
-
-          setShowAuth(false);
-        }}
-        onLogin={handleLogin}
-      />
-    );
-  }
-
-  // Main Homepage
+  // Homepage with the authentication popup on top
   return (
-    <Home
-      user={user}
-      checkingSession={checkingSession}
-      profileMenuRef={profileMenuRef}
-      profileMenuOpen={profileMenuOpen}
-      setProfileMenuOpen={setProfileMenuOpen}
-      ProfileAvatar={ProfileAvatar}
-      photoInputRef={photoInputRef}
-      handlePhotoUpload={handlePhotoUpload}
-      uploadingPhoto={uploadingPhoto}
-      handleLogout={handleLogout}
-      loggingOut={loggingOut}
-      openAuth={openAuth}
-      mobileMenuOpen={mobileMenuOpen}
-      setMobileMenuOpen={setMobileMenuOpen}
-    />
+    <>
+      <Home
+        user={user}
+        checkingSession={checkingSession}
+        profileMenuRef={profileMenuRef}
+        profileMenuOpen={profileMenuOpen}
+        setProfileMenuOpen={setProfileMenuOpen}
+        ProfileAvatar={ProfileAvatar}
+        photoInputRef={photoInputRef}
+        handlePhotoUpload={handlePhotoUpload}
+        uploadingPhoto={uploadingPhoto}
+        handleLogout={handleLogout}
+        loggingOut={loggingOut}
+        openAuth={openAuth}
+        mobileMenuOpen={mobileMenuOpen}
+        setMobileMenuOpen={setMobileMenuOpen}
+      />
+
+      {showAuth && (
+        <AuthPage onBack={closeAuth} onLogin={handleLogin} />
+      )}
+    </>
   );
 }
