@@ -1,5 +1,5 @@
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,6 +24,17 @@ import {
 
 import api from "../services/api";
 
+const createEmptyForm = () => ({
+  fullName: "",
+  email: "",
+  studentId: "",
+  semester: "",
+  phone: "",
+  password: "",
+  newPassword: "",
+  confirmPassword: "",
+});
+
 export default function AuthPage({ onBack, onLogin }) {
   const [mode, setMode] = useState("login");
   const [showPassword, setShowPassword] = useState(false);
@@ -34,20 +45,12 @@ export default function AuthPage({ onBack, onLogin }) {
   const [verificationStatus, setVerificationStatus] = useState("pending");
 
   const [resetToken, setResetToken] = useState("");
+  const verificationStarted = useRef(false);
 
   const [profilePhoto, setProfilePhoto] = useState(null);
   const [photoPreview, setPhotoPreview] = useState("");
 
-  const [form, setForm] = useState({
-    fullName: "",
-    email: "",
-    studentId: "",
-    semester: "",
-    phone: "",
-    password: "",
-    newPassword: "",
-    confirmPassword: "",
-  });
+  const [form, setForm] = useState(createEmptyForm);
 
   // ======================================
   // FORM HELPERS
@@ -65,6 +68,8 @@ export default function AuthPage({ onBack, onLogin }) {
   };
 
   const changeMode = (nextMode) => {
+    setForm(createEmptyForm());
+    setVerificationEmail("");
     setMode(nextMode);
     setMessage(null);
     setShowPassword(false);
@@ -159,6 +164,11 @@ export default function AuthPage({ onBack, onLogin }) {
       });
 
       setVerificationStatus("verified");
+      window.history.replaceState(
+        {},
+        document.title,
+        "/"
+      );
 
       showMessage(
         "success",
@@ -185,33 +195,51 @@ export default function AuthPage({ onBack, onLogin }) {
     const currentPath = window.location.pathname;
     const params = new URLSearchParams(window.location.search);
 
-    if (currentPath !== "/verify-email") {
-      return;
-    }
+    if (currentPath === "/verify-email") {
+      if (verificationStarted.current) {
+        return;
+      }
 
-    const token = params.get("token");
+      verificationStarted.current = true;
+      const token = params.get("token");
+      setMode("verify");
 
-    setMode("verify");
+      if (!token) {
+        setVerificationStatus("error");
+        showMessage(
+          "error",
+          "Verification link is missing or invalid."
+        );
+        return;
+      }
 
-    if (!token) {
-      setVerificationStatus("error");
-
-      showMessage(
-        "error",
-        "Verification link is missing or invalid."
+      window.history.replaceState(
+        {},
+        document.title,
+        currentPath
       );
-
+      handleVerify(token);
       return;
     }
 
-    // Remove token from browser address bar.
-    window.history.replaceState(
-      {},
-      document.title,
-      currentPath
-    );
+    if (currentPath === "/reset-password") {
+      setMode("reset");
+      const token = params.get("token");
 
-    handleVerify(token);
+      if (token) {
+        setResetToken(token);
+        window.history.replaceState(
+          {},
+          document.title,
+          "/"
+        );
+      } else {
+        showMessage(
+          "error",
+          "Password reset link is missing its token. Request a new reset email."
+        );
+      }
+    }
   }, []);
 
   // ======================================
@@ -285,7 +313,7 @@ export default function AuthPage({ onBack, onLogin }) {
         formData.append("profilePhoto", profilePhoto);
       }
 
-      const data = await api.post(
+      await api.post(
         "/auth/register",
         formData
       );
@@ -300,17 +328,29 @@ export default function AuthPage({ onBack, onLogin }) {
 
       setProfilePhoto(null);
 
-      setForm((previous) => ({
-        ...previous,
-        password: "",
-        confirmPassword: "",
-      }));
+      setForm(createEmptyForm());
     } catch (error) {
+      if (error.data?.accountCreated) {
+        setVerificationEmail(
+          form.email.trim().toLowerCase()
+        );
+        setForm(createEmptyForm());
+        setVerificationStatus("pending");
+        setMode("verify");
+        showMessage("error", error.message);
+        return;
+      }
+
       showMessage(
         "error",
         error.message || "Registration failed."
       );
     } finally {
+      setForm((previous) => ({
+        ...previous,
+        password: "",
+        confirmPassword: "",
+      }));
       setLoading(false);
     }
   };
@@ -344,11 +384,27 @@ export default function AuthPage({ onBack, onLogin }) {
         );
       }
     } catch (error) {
+      if (
+        error.status === 403 &&
+        error.message === "Please verify your email before logging in."
+      ) {
+        setVerificationEmail(
+          form.email.trim().toLowerCase()
+        );
+        setForm(createEmptyForm());
+        setVerificationStatus("error");
+        setMode("verify");
+      }
+
       showMessage(
         "error",
         error.message || "Login failed."
       );
     } finally {
+      setForm((previous) => ({
+        ...previous,
+        password: "",
+      }));
       setLoading(false);
     }
   };
@@ -371,23 +427,11 @@ export default function AuthPage({ onBack, onLogin }) {
         }
       );
 
-      const token = data.developmentResetToken || "";
-
-      if (token) {
-        setResetToken(token);
-        setMode("reset");
-
-        showMessage(
-          "success",
-          "Development reset token received. Create your new password below."
-        );
-      } else {
-        showMessage(
-          "success",
-          data.message ||
-            "If an account exists with this email, password reset instructions will be sent."
-        );
-      }
+      showMessage(
+        "success",
+        data.message ||
+          "If an account exists with this email, password reset instructions will be sent."
+      );
     } catch (error) {
       showMessage(
         "error",
@@ -413,6 +457,13 @@ export default function AuthPage({ onBack, onLogin }) {
       );
     }
 
+    if (!/^[a-f0-9]{64}$/i.test(resetToken)) {
+      return showMessage(
+        "error",
+        "This reset link is invalid or missing its token. Request a new reset email."
+      );
+    }
+
     try {
       setLoading(true);
 
@@ -424,11 +475,11 @@ export default function AuthPage({ onBack, onLogin }) {
         }
       );
 
-      showMessage(
-        "success",
+      const successMessage =
         data.message ||
-          "Password reset successful. Please log in."
-      );
+        "Password reset successful. Please log in.";
+
+      showMessage("success", successMessage);
 
       setForm((previous) => ({
         ...previous,
@@ -436,9 +487,22 @@ export default function AuthPage({ onBack, onLogin }) {
         newPassword: "",
         confirmPassword: "",
       }));
+      setResetToken("");
+
+      window.history.replaceState(
+        {},
+        document.title,
+        "/"
+      );
 
       setTimeout(() => {
-        changeMode("login");
+        setVerificationEmail("");
+        setMode("login");
+        setShowPassword(false);
+        setMessage({
+          type: "success",
+          text: successMessage,
+        });
       }, 1200);
     } catch (error) {
       showMessage(
@@ -446,6 +510,11 @@ export default function AuthPage({ onBack, onLogin }) {
         error.message || "Password reset failed."
       );
     } finally {
+      setForm((previous) => ({
+        ...previous,
+        newPassword: "",
+        confirmPassword: "",
+      }));
       setLoading(false);
     }
   };
@@ -509,51 +578,66 @@ export default function AuthPage({ onBack, onLogin }) {
     name,
     label,
     placeholder
-  ) => (
-    <div>
-      <label
-        className={labelClass}
-        htmlFor={name}
-      >
-        {label}
-      </label>
+  ) => {
+    const canRevealPassword = mode !== "reset";
 
-      <div className="relative">
-        <LockKeyhole
-          size={18}
-          className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-        />
-
-        <input
-          id={name}
-          name={name}
-          type={showPassword ? "text" : "password"}
-          value={form[name]}
-          onChange={updateField}
-          placeholder={placeholder}
-          required
-          minLength={8}
-          maxLength={72}
-          className={`${inputClass} pr-12`}
-        />
-
-        <button
-          type="button"
-          onClick={() => setShowPassword(!showPassword)}
-          className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#142B45]"
-          aria-label={
-            showPassword ? "Hide password" : "Show password"
-          }
+    return (
+      <div>
+        <label
+          className={labelClass}
+          htmlFor={name}
         >
-          {showPassword ? (
-            <EyeOff size={18} />
-          ) : (
-            <Eye size={18} />
+          {label}
+        </label>
+
+        <div className="relative">
+          <LockKeyhole
+            size={18}
+            className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+          />
+
+          <input
+            id={name}
+            name={name}
+            type={
+              canRevealPassword && showPassword
+                ? "text"
+                : "password"
+            }
+            value={form[name]}
+            onChange={updateField}
+            placeholder={placeholder}
+            required
+            minLength={8}
+            maxLength={72}
+            className={`${inputClass} pr-12`}
+            autoComplete={
+              name === "password" && mode === "login"
+                ? "current-password"
+                : "new-password"
+            }
+          />
+
+          {canRevealPassword && (
+            <button
+              type="button"
+              onClick={() => setShowPassword(!showPassword)}
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-[#142B45]"
+              aria-label={
+                showPassword ? "Hide password" : "Show password"
+              }
+            >
+              {showPassword ? (
+                <EyeOff size={18} />
+              ) : (
+                <Eye size={18} />
+              )}
+            </button>
           )}
-        </button>
+        </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   // ======================================
   // PROFILE PHOTO UPLOAD UI
@@ -759,13 +843,6 @@ export default function AuthPage({ onBack, onLogin }) {
             <button
               type="button"
               onClick={() => {
-                setForm((previous) => ({
-                  ...previous,
-                  email:
-                    verificationEmail || previous.email,
-                  password: "",
-                }));
-
                 setVerificationStatus("pending");
                 changeMode("login");
               }}
@@ -810,7 +887,8 @@ export default function AuthPage({ onBack, onLogin }) {
                 onChange={(e) =>
                   setVerificationEmail(e.target.value)
                 }
-                placeholder="Enter your registered email"
+                placeholder="Enter your email address"
+                autoComplete="off"
                 className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none transition focus:border-[#D6A84F] focus:ring-4 focus:ring-[#D6A84F]/10"
               />
             </div>
@@ -853,8 +931,9 @@ export default function AuthPage({ onBack, onLogin }) {
           {renderInput(
             "email",
             "Email Address",
-            "you@university.edu",
-            Mail
+            "Enter your email address",
+            Mail,
+            "email"
           )}
 
           {renderPassword(
@@ -908,8 +987,9 @@ export default function AuthPage({ onBack, onLogin }) {
           {renderInput(
             "email",
             "University Email",
-            "you@university.edu",
-            Mail
+            "Enter your email address",
+            Mail,
+            "email"
           )}
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -944,13 +1024,13 @@ export default function AuthPage({ onBack, onLogin }) {
           {renderPassword(
             "password",
             "Create Password",
-            "Minimum 8 characters"
+            "Enter your password"
           )}
 
           {renderPassword(
             "confirmPassword",
             "Confirm Password",
-            "Enter password again"
+            "Confirm your password"
           )}
 
           <p className="text-xs leading-5 text-slate-500">
@@ -988,8 +1068,9 @@ export default function AuthPage({ onBack, onLogin }) {
           {renderInput(
             "email",
             "Email Address",
-            "Enter your registered email",
-            Mail
+            "Enter your email address",
+            Mail,
+            "email"
           )}
 
           <p className="text-sm leading-6 text-slate-500">
@@ -1016,37 +1097,16 @@ export default function AuthPage({ onBack, onLogin }) {
           onSubmit={handleResetPassword}
           className="space-y-5"
         >
-          <div>
-            <label
-              className={labelClass}
-              htmlFor="resetToken"
-            >
-              Password Reset Token
-            </label>
-
-            <textarea
-              id="resetToken"
-              value={resetToken}
-              onChange={(e) =>
-                setResetToken(e.target.value.trim())
-              }
-              placeholder="Paste your reset token here"
-              required
-              rows={3}
-              className="w-full rounded-xl border border-slate-200 p-4 text-sm outline-none focus:border-[#D6A84F] focus:ring-4 focus:ring-[#D6A84F]/10"
-            />
-          </div>
-
           {renderPassword(
             "newPassword",
             "New Password",
-            "Enter new password"
+            "Enter your new password"
           )}
 
           {renderPassword(
             "confirmPassword",
-            "Confirm New Password",
-            "Enter new password again"
+            "Confirm Password",
+            "Confirm your new password"
           )}
 
           {submitButton("Reset Password")}

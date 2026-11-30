@@ -3,11 +3,8 @@ import React from "react";
 
 import Header from "../components/home/Header";
 import HeroBanner from "../components/home/HeroBanner";
-import BookSearch from "../components/home/BookSearch";
-import LibraryStats from "../components/home/LibraryStats";
 import FeaturedBooks from "../components/home/FeaturedBooks";
 import BookCategories from "../components/home/BookCategories";
-import NewArrivals from "../components/home/NewArrivals";
 import WhyChooseUs from "../components/home/WhyChooseUs";
 import HowItWorks from "../components/home/HowItWorks";
 import CTASection from "../components/home/CTASection";
@@ -50,11 +47,8 @@ export default function Home({
 
       <main>
         <HeroBanner />
-        <BookSearch />
-        <LibraryStats />
         <FeaturedBooks />
         <BookCategories />
-        <NewArrivals />
         <WhyChooseUs />
         <HowItWorks />
         <CTASection onGetStarted={openAuth} />

@@ -4,20 +4,22 @@ import nodemailer from "nodemailer";
 let transporter;
 
 function getTransporter() {
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
+  const user = process.env.BREVO_SMTP_USER;
+  const pass = process.env.BREVO_SMTP_PASS;
 
   if (!user || !pass) {
     throw new Error(
-      "SMTP configuration missing. Please set SMTP_USER and SMTP_PASS in .env"
+      "Brevo SMTP credentials are missing."
     );
   }
 
   if (!transporter) {
+    const port = Number(process.env.BREVO_SMTP_PORT || 587);
+
     transporter = nodemailer.createTransport({
-      host: "smtp.gmail.com",
-      port: 465,
-      secure: true,
+      host: process.env.BREVO_SMTP_HOST || "smtp-relay.brevo.com",
+      port,
+      secure: port === 465,
       auth: {
         user,
         pass,
@@ -47,11 +49,14 @@ export async function sendMail({
 
   const mailer = getTransporter();
 
-  const fromEmail =
-    process.env.SMTP_FROM_EMAIL || process.env.SMTP_USER;
+  const fromEmail = process.env.EMAIL_FROM_ADDRESS;
+
+  if (!fromEmail) {
+    throw new Error("EMAIL_FROM_ADDRESS is not configured.");
+  }
 
   const fromName =
-    process.env.SMTP_FROM_NAME || "EDULAB Library";
+    process.env.EMAIL_FROM_NAME || "EDULAB Library";
 
   const result = await mailer.sendMail({
     from: {

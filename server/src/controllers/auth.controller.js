@@ -6,7 +6,9 @@ import jwt from "jsonwebtoken";
 import {
   generateSecureToken,
   hashToken,
+  createClientActionUrl,
 } from "../utils/token.js";
+import { authCookieOptions } from "../utils/auth-cookie.js";
 
 import {
   removeProfilePhotoFile,
@@ -14,6 +16,7 @@ import {
 
 import {
   sendVerificationEmail,
+  sendPasswordResetEmail,
 } from "../services/email.service.js";
 
 // ======================================
@@ -73,6 +76,10 @@ export async function registerStudent(req, res, next) {
     const expiresAt = new Date(
       Date.now() + 24 * 60 * 60 * 1000
     );
+    const verificationUrl = createClientActionUrl(
+      "/verify-email",
+      verificationToken
+    );
 
     // Create user and verification token in one transaction.
     const user = await prisma.$transaction(async (tx) => {
@@ -114,9 +121,6 @@ export async function registerStudent(req, res, next) {
     });
 
     // Send real verification email through Brevo.
-    const verificationUrl =
-      `${process.env.CLIENT_URL}/verify-email?token=${encodeURIComponent(verificationToken)}`;
-
     try {
       await sendVerificationEmail({
         to: user.email,
@@ -284,6 +288,10 @@ export async function resendVerificationEmail(req, res, next) {
     const expiresAt = new Date(
       Date.now() + 24 * 60 * 60 * 1000
     );
+    const verificationUrl = createClientActionUrl(
+      "/verify-email",
+      verificationToken
+    );
 
     await prisma.$transaction(async (tx) => {
       // Invalidate previous unused verification tokens.
@@ -302,9 +310,6 @@ export async function resendVerificationEmail(req, res, next) {
         },
       });
     });
-
-    const verificationUrl =
-      `${process.env.CLIENT_URL}/verify-email?token=${encodeURIComponent(verificationToken)}`;
 
     try {
       await sendVerificationEmail({
@@ -394,16 +399,14 @@ export async function loginStudent(req, res, next) {
       },
       process.env.JWT_SECRET,
       {
+        algorithm: "HS256",
         expiresIn: "1d",
       }
     );
 
     res.cookie("edulab_token", token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
+      ...authCookieOptions(),
       maxAge: 24 * 60 * 60 * 1000,
-      path: "/",
     });
 
     return res.status(200).json({
@@ -431,15 +434,6 @@ export async function loginStudent(req, res, next) {
 
 export async function forgotPassword(req, res, next) {
   try {
-    // Email delivery is not configured for password reset yet.
-    if (process.env.NODE_ENV === "production") {
-      return res.status(503).json({
-        success: false,
-        message:
-          "Password reset service is temporarily unavailable.",
-      });
-    }
-
     const normalizedEmail = req.body.email.trim().toLowerCase();
 
     const user = await prisma.user.findUnique({
@@ -470,6 +464,10 @@ export async function forgotPassword(req, res, next) {
     const expiresAt = new Date(
       Date.now() + 60 * 60 * 1000
     );
+    const resetUrl = createClientActionUrl(
+      "/reset-password",
+      resetToken
+    );
 
     await prisma.$transaction(async (tx) => {
       await tx.passwordResetToken.updateMany({
@@ -491,18 +489,40 @@ export async function forgotPassword(req, res, next) {
       });
     });
 
-    const response = {
-      success: true,
-      message:
-        "If an account exists with this email, password reset instructions will be provided.",
-    };
+    try {
+      await sendPasswordResetEmail({
+        to: user.email,
+        name: user.fullName,
+        resetUrl,
+      });
+    } catch (emailError) {
+      console.error(
+        "EDULAB password reset email delivery failed:",
+        emailError.message
+      );
 
-    // Development-only token.
-    if (process.env.NODE_ENV !== "production") {
-      response.developmentResetToken = resetToken;
+      await prisma.passwordResetToken.updateMany({
+        where: {
+          tokenHash,
+          usedAt: null,
+        },
+        data: {
+          usedAt: new Date(),
+        },
+      });
+
+      return res.status(503).json({
+        success: false,
+        message:
+          "Unable to send password reset email. Please try again later.",
+      });
     }
 
-    return res.status(200).json(response);
+    return res.status(200).json({
+      success: true,
+      message:
+        "If an account exists with this email, password reset instructions will be sent.",
+    });
   } catch (error) {
     next(error);
   }
@@ -584,6 +604,19 @@ export async function resetPassword(req, res, next) {
         },
         data: {
           passwordHash: newPasswordHash,
+        },
+      });
+
+      await tx.passwordResetToken.updateMany({
+        where: {
+          userId: resetRecord.userId,
+          id: {
+            not: resetRecord.id,
+          },
+          usedAt: null,
+        },
+        data: {
+          usedAt: new Date(),
         },
       });
     });

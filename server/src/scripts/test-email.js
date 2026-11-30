@@ -15,25 +15,24 @@ async function testEmail() {
       throw new Error("Please set TEST_EMAIL_TO in your .env file");
     }
 
-    console.log("Checking Gmail SMTP connection...");
+    console.log("Checking Brevo SMTP connection...");
 
     await verifyEmailConnection();
 
-    console.log("Gmail SMTP connection successful!");
+    console.log("Brevo SMTP connection successful!");
 
     await sendMail({
       to: recipient,
       subject: "EDULAB Email Service Test",
-      text: "Congratulations! Your EDULAB Gmail Email Service is working.",
+      text: "Congratulations! Your EDULAB Brevo email service is working.",
       html: `
         <h2>EDULAB Email Service Test</h2>
         <p>Congratulations!</p>
-        <p>Your Gmail SMTP Email Service is working successfully.</p>
+        <p>Your Brevo SMTP email service is working successfully.</p>
       `,
     });
 
     console.log("Test email sent successfully!");
-    console.log(`Recipient: ${recipient}`);
   } catch (error) {
     console.error("Email test failed:", error.message);
     process.exitCode = 1;

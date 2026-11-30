@@ -25,7 +25,11 @@ const getPhotoUrl = (photo) => {
 
 export default function App() {
   // Authentication States
-  const [showAuth, setShowAuth] = useState(false);
+  const [showAuth, setShowAuth] = useState(() =>
+    ["/verify-email", "/reset-password"].includes(
+      window.location.pathname
+    )
+  );
   const [user, setUser] = useState(null);
   const [checkingSession, setCheckingSession] = useState(true);
 
@@ -224,7 +228,21 @@ export default function App() {
   if (showAuth) {
     return (
       <AuthPage
-        onBack={() => setShowAuth(false)}
+        onBack={() => {
+          if (
+            ["/verify-email", "/reset-password"].includes(
+              window.location.pathname
+            )
+          ) {
+            window.history.replaceState(
+              {},
+              document.title,
+              "/"
+            );
+          }
+
+          setShowAuth(false);
+        }}
         onLogin={handleLogin}
       />
     );

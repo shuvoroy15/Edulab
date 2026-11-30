@@ -19,6 +19,7 @@ import {
 import {
   authenticateUser,
 } from "../middleware/auth.middleware.js";
+import { authCookieOptions } from "../utils/auth-cookie.js";
 
 import {
   uploadProfilePhoto,
@@ -47,8 +48,11 @@ const registrationValidation = [
 
   body("password")
     .isString()
+    .bail()
     .isLength({ min: 8, max: 72 })
-    .withMessage("Password must be between 8 and 72 characters."),
+    .bail()
+    .custom((value) => Buffer.byteLength(value, "utf8") <= 72)
+    .withMessage("Password must be 8-72 characters and at most 72 bytes."),
 
   body("studentId")
     .optional({ values: "falsy" })
@@ -107,10 +111,12 @@ const loginValidation = [
 
   body("password")
     .isString()
+    .bail()
     .notEmpty()
     .withMessage("Password is required.")
-    .isLength({ max: 72 })
-    .withMessage("Password cannot exceed 72 characters."),
+    .bail()
+    .custom((value) => Buffer.byteLength(value, "utf8") <= 72)
+    .withMessage("Password cannot exceed 72 bytes."),
 ];
 
 // ======================================
@@ -139,20 +145,23 @@ const resetPasswordValidation = [
 
   body("newPassword")
     .isString()
+    .bail()
     .isLength({ min: 8, max: 72 })
-    .withMessage("New password must be between 8 and 72 characters."),
+    .bail()
+    .custom((value) => Buffer.byteLength(value, "utf8") <= 72)
+    .withMessage("Password must be 8-72 characters and at most 72 bytes."),
 ];
 
 // ======================================
 // VALIDATION MIDDLEWARE
 // ======================================
 
-function validateRequest(req, res, next) {
+async function validateRequest(req, res, next) {
   const errors = validationResult(req);
 
   if (!errors.isEmpty()) {
     if (req.file) {
-      removeProfilePhotoFile(
+      await removeProfilePhotoFile(
         `/uploads/profile-photos/${req.file.filename}`
       );
     }
@@ -233,12 +242,7 @@ router.patch(
 router.post(
   "/logout",
   (req, res) => {
-    res.clearCookie("edulab_token", {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-    });
+    res.clearCookie("edulab_token", authCookieOptions());
 
     return res.status(200).json({
       success: true,

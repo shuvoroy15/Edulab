@@ -8,6 +8,15 @@ import { fileURLToPath } from "url";
 import authRoutes from "./routes/auth.routes.js";
 
 const app = express();
+const configuredClientUrl = new URL(
+  process.env.CLIENT_URL || "http://localhost:5173"
+);
+
+if (!["http:", "https:"].includes(configuredClientUrl.protocol)) {
+  throw new Error("CLIENT_URL must use HTTP or HTTPS.");
+}
+
+const clientOrigin = configuredClientUrl.origin;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,9 +32,24 @@ app.use(
 );
 
 app.use(cors({
-  origin: process.env.CLIENT_URL || "http://localhost:5173",
+  origin: clientOrigin,
   credentials: true,
 }));
+
+app.use((req, res, next) => {
+  if (
+    ["POST", "PUT", "PATCH", "DELETE"].includes(req.method) &&
+    req.get("origin") &&
+    req.get("origin") !== clientOrigin
+  ) {
+    return res.status(403).json({
+      success: false,
+      message: "Request origin is not allowed.",
+    });
+  }
+
+  next();
+});
 
 // ======================================
 // STATIC PROFILE PHOTO FILES

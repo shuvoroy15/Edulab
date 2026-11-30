@@ -34,12 +34,18 @@ DATABASE_URL="mysql://root:@localhost:3306/edulab"
 JWT_SECRET="replace-with-a-long-random-secret"
 CLIENT_URL="http://localhost:5173"
 PORT=5000
+BREVO_SMTP_HOST="smtp-relay.brevo.com"
+BREVO_SMTP_PORT=587
+BREVO_SMTP_USER="your-brevo-smtp-login"
+BREVO_SMTP_PASS="your-brevo-smtp-key"
+EMAIL_FROM_ADDRESS="verified-sender@example.com"
 ```
 
 Then run:
 ```bash
 npx prisma generate
 npx prisma migrate dev --name init
+npm test
 npm run dev
 ```
 
@@ -53,6 +59,11 @@ npm run dev
 ```
 Open `http://localhost:5173`.
 
+The client `.env.example` sets `VITE_API_URL` to `http://localhost:5000/api`.
+Use the server `.env.example` and client `.env.example` as templates; never
+commit real credentials. Configure `CLIENT_URL` to the exact deployed frontend
+origin so email links, credentialed requests, and cookie-origin checks agree.
+
 ## 4. Important production note
 XAMPP is for local development only. Do not expose your XAMPP computer/MySQL server directly to the public internet. For online deployment, use:
 - Frontend: Vercel
@@ -61,5 +72,9 @@ XAMPP is for local development only. Do not expose your XAMPP computer/MySQL ser
 
 Set production environment variables on the hosting providers. Never commit `.env` files or real credentials.
 
-## Current starter scope
-This is the foundation only: app shell, API health endpoint, Prisma data model, and setup documentation. Authentication, email verification, book CRUD, student portal, borrowing workflow, admin controls, analytics, and production deployment will be implemented and tested in subsequent stages.
+## Current implementation scope
+The frontend includes the public library homepage and student authentication
+screens. The API includes student registration, Brevo email verification and
+resend, login/session/logout, password reset, and profile-photo upload. Book
+catalog CRUD, profile-field editing, borrowing workflows, admin controls, and
+analytics are not currently implemented.
