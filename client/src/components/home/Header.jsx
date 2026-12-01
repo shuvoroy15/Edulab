@@ -15,6 +15,7 @@ import {
   Camera,
   ChevronDown,
   Loader2,
+  Pencil,
 } from "lucide-react";
 
 /* Menu order: Home, About, then the sections, and Contact last.
@@ -46,6 +47,7 @@ export default function Header({
   handleLogout,
   loggingOut,
   openAuth,
+  onEditProfile,
   mobileMenuOpen,
   setMobileMenuOpen,
 }) {
@@ -303,7 +305,11 @@ export default function Header({
                 className="flex items-center gap-3 rounded-full border border-white/20 bg-white/10 py-1.5 pl-2 pr-4 backdrop-blur-md transition duration-300 hover:border-[#D6A84F]/50 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D6A84F]/70"
               >
                 <span className="relative">
-                  <ProfileAvatar size="small" />
+                  <ProfileAvatar
+                    key={user.profilePhoto || "default"}
+                    user={user}
+                    size="small"
+                  />
                   <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#142B45] bg-emerald-400" />
                 </span>
 
@@ -332,7 +338,10 @@ export default function Header({
                 <div className="relative border-b border-gray-100 bg-[#F7F8FA] p-5">
                   <span className="absolute inset-x-0 top-0 h-[3px] bg-gradient-to-r from-[#D6A84F] via-[#f0cf8a] to-[#D6A84F]" />
                   <div className="flex items-center gap-3">
-                    <ProfileAvatar />
+                    <ProfileAvatar
+                      key={user.profilePhoto || "default"}
+                      user={user}
+                    />
 
                     <div className="min-w-0">
                       <p className="truncate font-bold text-[#142B45]">
@@ -347,6 +356,22 @@ export default function Header({
                 </div>
 
                 <div className="p-3">
+                  <button
+                    role="menuitem"
+                    tabIndex={profileMenuOpen ? 0 : -1}
+                    onClick={() => {
+                      setProfileMenuOpen(false);
+                      onEditProfile?.();
+                    }}
+                    className="group flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-semibold text-[#142B45] transition hover:bg-[#F7F8FA]"
+                  >
+                    <Pencil
+                      size={18}
+                      className="text-[#A47B31] transition-transform duration-300 group-hover:scale-110"
+                    />
+                    Edit profile
+                  </button>
+
                   <input
                     ref={photoInputRef}
                     type="file"
@@ -484,7 +509,10 @@ export default function Header({
               ) : user ? (
                 <div className="space-y-4">
                   <div className="flex items-center gap-3">
-                    <ProfileAvatar />
+                    <ProfileAvatar
+                      key={user.profilePhoto || "default"}
+                      user={user}
+                    />
 
                     <div className="min-w-0">
                       <p className="truncate font-bold text-white">{displayName}</p>
@@ -500,6 +528,17 @@ export default function Header({
                     id="mobile-profile-photo"
                     onChange={handlePhotoUpload}
                   />
+
+                  <button
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onEditProfile?.();
+                    }}
+                    className="w-full rounded-full border border-white/30 px-5 py-3 text-left font-semibold transition hover:bg-white/10"
+                  >
+                    <Pencil size={16} className="mr-2 inline" />
+                    Edit profile
+                  </button>
 
                   <button
                     onClick={() =>

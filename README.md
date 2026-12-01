@@ -13,8 +13,8 @@ JavaScript full-stack project:
 Requirements: Node.js 20+, npm, and a MySQL database.
 
 1. Create a local database named `edulab`.
-2. In `server`, copy `.env.example` to `.env` and set `DATABASE_URL`, `JWT_SECRET`, `CLIENT_URL`, and the Brevo sender/SMTP values.
-3. In `client`, copy `.env.example` to `.env`. Its default API URL is for local development.
+2. In `server`, copy `.env.example` to `.env` and set `DATABASE_URL`, `JWT_SECRET`, `OTP_SECRET`, `FRONTEND_URL`, and the Brevo sender/SMTP values.
+3. In `client`, copy `.env.example` to `.env`. Its default API URL is `http://localhost:5000/api`. Local Vite development and local builds use this URL; production builds on CI require an explicit HTTPS `VITE_API_URL` ending in `/api`.
 4. Install dependencies and generate Prisma Client:
 
    ```sh
@@ -62,22 +62,21 @@ values in source control):
 - `DATABASE_URL`: reference the MySQL service's `MYSQL_URL` variable, for
   example `${{MySQL.MYSQL_URL}}` when the database service is named `MySQL`
 - `JWT_SECRET`: long, random secret
-- `CLIENT_URL`: exact public Netlify site origin, using HTTPS
+- `FRONTEND_URL`: exact public Netlify site origin, using HTTPS
 - `NODE_ENV`: `production`
 - `BREVO_SMTP_HOST`, `BREVO_SMTP_PORT`, `BREVO_SMTP_USER`, `BREVO_SMTP_PASS`
 - `EMAIL_FROM_ADDRESS` and optionally `EMAIL_FROM_NAME`
 - `PORT`: normally supplied by Railway
 
-The API fails at startup if production `CLIENT_URL` is missing or not HTTPS,
+The API fails at startup if production `FRONTEND_URL` is missing or not HTTPS,
 or if `JWT_SECRET` is shorter than 32 bytes.
 Credentialed CORS and email action URLs both use this origin. Configure
 `VITE_API_URL` in Netlify to point to this API.
 
-Profile photos are stored on local disk by default. To retain them across
-Railway deployments, mount persistent storage at `/app/uploads` and set
-`UPLOAD_DIR=/app/uploads` in the service. Confirm any storage plan and cost in
-Railway before creating a volume. Without persistent storage, uploaded photos
-may disappear after a deployment or restart.
+Profile photo uploads require the Cloudinary credentials listed in
+`server/.env.example`; the current implementation does not store photos on the
+local filesystem. Configure Cloudinary before testing registration with a photo
+or profile photo updates.
 
 ## Prisma migration safety
 

@@ -63,6 +63,7 @@ const userFixture = (overrides = {}) => ({
   email: "student@example.test",
   passwordHash: "unused",
   profilePhoto: null,
+  phone: "555-0123",
   studentId: "STU-12",
   semester: "2nd Semester",
   role: "STUDENT",
@@ -505,6 +506,9 @@ test("login sessions authenticate and are versioned", async () => {
       }
     );
     assert.equal(response.statusCode, 200);
+    assert.equal(response.body.user.phone, user.phone);
+    assert.equal("passwordHash" in response.body.user, false);
+    assert.equal("tokenVersion" in response.body.user, false);
     const cookie = response.cookies.find(({ name }) => name === "edulab_token");
     const request = { cookies: { edulab_token: cookie.value } };
     const authResponse = createResponse();

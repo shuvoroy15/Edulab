@@ -132,6 +132,28 @@ test("OTP rate limits use the client IP forwarded by Vercel", async () => {
   assert.equal(finalStatus, 429);
 });
 
+test("login attempts are rate limited by normalized email", async () => {
+  const origin =
+    process.env.FRONTEND_URL?.split(",")[0] || "http://localhost:5173";
+  const email = `login-limit-${Date.now()}@example.test`;
+  let finalStatus;
+
+  for (let attempt = 0; attempt < 11; attempt += 1) {
+    const response = await fetch(`${baseUrl}/api/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: origin,
+        "X-Forwarded-For": `198.51.100.${attempt + 1}`,
+      },
+      body: JSON.stringify({ email }),
+    });
+    finalStatus = response.status;
+  }
+
+  assert.equal(finalStatus, 429);
+});
+
 test("authenticated students can upload a Cloudinary profile photo URL", async () => {
   const previousSecret = process.env.JWT_SECRET;
   const originalFindUnique = prisma.user.findUnique;

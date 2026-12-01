@@ -240,6 +240,11 @@ function validateRequest(req, res, next) {
 router.post(
   "/register",
   uploadProfilePhoto,
+  otpRateLimit({
+    route: "register",
+    maxPerIp: 30,
+    maxPerEmail: 5,
+  }),
   registrationValidation,
   validateRequest,
   registerStudent
@@ -274,6 +279,11 @@ router.post(
 // Student Login
 router.post(
   "/login",
+  otpRateLimit({
+    route: "login",
+    maxPerIp: 60,
+    maxPerEmail: 10,
+  }),
   loginValidation,
   validateRequest,
   loginStudent

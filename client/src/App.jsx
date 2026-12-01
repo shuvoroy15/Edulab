@@ -1,16 +1,12 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { UserCircle } from "lucide-react";
 
-import AuthPage from "./pages/AuthPage.jsx";
 import Home from "./pages/Home.jsx";
 import SmoothScroll from "./components/home/SmoothScroll.jsx";
-import api from "./services/api";
+import { API_ORIGIN, getCurrentUser } from "./services/api";
 
-// Backend URL
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-
-const API_ORIGIN = API_BASE_URL.replace(/\/api\/?$/, "");
+const AuthPage = lazy(() => import("./pages/AuthPage.jsx"));
+const ProfileEditModal = lazy(() => import("./pages/ProfileEditModal.jsx"));
 
 // Profile Photo URL
 const getPhotoUrl = (photo) => {
@@ -22,6 +18,37 @@ const getPhotoUrl = (photo) => {
 
   return `${API_ORIGIN}${photo}`;
 };
+
+function ProfileAvatar({ user, size = "normal" }) {
+  const [imageError, setImageError] = useState(false);
+  const photoUrl = getPhotoUrl(user?.profilePhoto);
+
+  const sizeClasses = {
+    small: "h-8 w-8",
+    normal: "h-10 w-10",
+    large: "h-14 w-14",
+  };
+
+  const avatarSize = sizeClasses[size] || sizeClasses.normal;
+
+  if (photoUrl && !imageError) {
+    return (
+      <img
+        src={photoUrl}
+        alt="Profile"
+        className={`${avatarSize} rounded-full border border-white/20 object-cover`}
+        onError={() => setImageError(true)}
+      />
+    );
+  }
+
+  return (
+    <UserCircle
+      className={`${avatarSize} text-gray-400`}
+      strokeWidth={1.5}
+    />
+  );
+}
 
 export default function App() {
   // Authentication States
@@ -42,6 +69,7 @@ export default function App() {
 
   // Logout State
   const [loggingOut, setLoggingOut] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
 
   // Refs
   const profileMenuRef = useRef(null);
@@ -53,7 +81,7 @@ export default function App() {
 
     const restoreSession = async () => {
       try {
-        const response = await api.request("/auth/me");
+        const response = await getCurrentUser();
 
         if (active && response?.user) {
           setUser(response.user);
@@ -204,39 +232,6 @@ export default function App() {
     }
   };
 
-  // Profile Avatar Component
-  function ProfileAvatar({ size = "normal" }) {
-    const [imageError, setImageError] = useState(false);
-
-    const photoUrl = getPhotoUrl(user?.profilePhoto);
-
-    const sizeClasses = {
-      small: "h-8 w-8",
-      normal: "h-10 w-10",
-      large: "h-14 w-14",
-    };
-
-    const avatarSize = sizeClasses[size] || sizeClasses.normal;
-
-    if (photoUrl && !imageError) {
-      return (
-        <img
-          src={photoUrl}
-          alt="Profile"
-          className={`${avatarSize} rounded-full border border-white/20 object-cover`}
-          onError={() => setImageError(true)}
-        />
-      );
-    }
-
-    return (
-      <UserCircle
-        className={`${avatarSize} text-gray-400`}
-        strokeWidth={1.5}
-      />
-    );
-  }
-
   // Homepage with the authentication popup on top
   return (
     <>
@@ -255,12 +250,32 @@ export default function App() {
         handleLogout={handleLogout}
         loggingOut={loggingOut}
         openAuth={openAuth}
+        onEditProfile={() => {
+          setProfileMenuOpen(false);
+          setMobileMenuOpen(false);
+          setEditingProfile(true);
+        }}
         mobileMenuOpen={mobileMenuOpen}
         setMobileMenuOpen={setMobileMenuOpen}
       />
 
       {showAuth && (
-        <AuthPage onBack={closeAuth} onLogin={handleLogin} />
+        <Suspense fallback={null}>
+          <AuthPage onBack={closeAuth} onLogin={handleLogin} />
+        </Suspense>
+      )}
+
+      {editingProfile && user && (
+        <Suspense fallback={null}>
+          <ProfileEditModal
+            user={user}
+            onClose={() => setEditingProfile(false)}
+            onUpdated={(updatedUser) => {
+              setUser(updatedUser);
+              setEditingProfile(false);
+            }}
+          />
+        </Suspense>
       )}
     </>
   );

@@ -469,20 +469,16 @@ export default function AuthPage({ onBack, onLogin }) {
     try {
       setLoading(true);
 
-      await api.post("/auth/login", {
+      const data = await api.post("/auth/login", {
         email: form.email,
         password: form.password,
       });
 
-      const session = await api.get("/auth/me");
-
-      if (session.authenticated && session.user) {
-        showMessage("success", "Login successful.");
-
-        onLogin?.(session.user);
-      } else {
-        showMessage("error", "Unable to verify your session.");
+      if (!data?.user) {
+        throw new Error("Unable to verify your session.");
       }
+
+      onLogin?.(data.user);
     } catch (error) {
       if (
         error.status === 403 &&

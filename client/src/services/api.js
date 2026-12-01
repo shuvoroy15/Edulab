@@ -1,10 +1,6 @@
 
 const configuredApiUrl = import.meta.env.VITE_API_URL;
 
-if (import.meta.env.PROD && !configuredApiUrl) {
-  throw new Error("VITE_API_URL must be configured for production builds.");
-}
-
 const API_BASE_URL = (
   configuredApiUrl || "http://localhost:5000/api"
 ).replace(/\/+$/, "");
@@ -18,7 +14,13 @@ if (import.meta.env.PROD) {
     throw new Error("VITE_API_URL must be an absolute HTTPS URL in production.");
   }
 
-  if (apiUrl.protocol !== "https:") {
+  const apiPath = apiUrl.pathname.replace(/\/+$/, "");
+  const isLocalApi = ["localhost", "127.0.0.1", "[::1]"].includes(apiUrl.hostname);
+  if (!apiPath.toLowerCase().endsWith("/api")) {
+    throw new Error("VITE_API_URL must end in /api.");
+  }
+
+  if (apiUrl.protocol !== "https:" && !isLocalApi) {
     throw new Error("VITE_API_URL must use HTTPS in production.");
   }
 }
@@ -83,5 +85,17 @@ const api = {
     });
   },
 };
+
+let currentUserRequest;
+
+export function getCurrentUser() {
+  if (!currentUserRequest) {
+    currentUserRequest = api.get("/auth/me").finally(() => {
+      currentUserRequest = null;
+    });
+  }
+
+  return currentUserRequest;
+}
 
 export default api;

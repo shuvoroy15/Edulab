@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const buckets = new Map();
 const WINDOW_MS = 15 * 60 * 1000;
 
@@ -31,9 +33,14 @@ export function otpRateLimit({
     removeExpiredBuckets(now);
     const email = typeof req.body?.email === "string"
       ? req.body.email.trim().toLowerCase()
-      : "missing-email";
+      : "";
     const ipLimited = isLimited(`${route}:ip:${req.ip}`, maxPerIp, now);
-    const emailLimited = isLimited(`${route}:email:${email}`, maxPerEmail, now);
+    const emailKey = email
+      ? createHash("sha256").update(email).digest("hex")
+      : null;
+    const emailLimited = emailKey
+      ? isLimited(`${route}:email:${emailKey}`, maxPerEmail, now)
+      : false;
 
     if (!ipLimited && !emailLimited) return next();
 

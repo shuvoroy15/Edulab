@@ -222,10 +222,24 @@ export async function registerStudent(req, res, next) {
       });
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
-    uploadedPhotoUrl = req.file
-      ? await profilePhotoStorage.upload(req.file)
-      : null;
+    const [passwordHashResult, photoResult] = await Promise.allSettled([
+      bcrypt.hash(password, 12),
+      req.file
+        ? profilePhotoStorage.upload(req.file)
+        : Promise.resolve(null),
+    ]);
+
+    if (photoResult.status === "fulfilled") {
+      uploadedPhotoUrl = photoResult.value;
+    }
+    if (passwordHashResult.status === "rejected") {
+      throw passwordHashResult.reason;
+    }
+    if (photoResult.status === "rejected") {
+      throw photoResult.reason;
+    }
+
+    const passwordHash = passwordHashResult.value;
 
     const verificationCode = generateOtpCode();
     const expiresAt = new Date(Date.now() + CODE_TTL_MS);
@@ -566,6 +580,7 @@ export async function loginStudent(req, res, next) {
         fullName: user.fullName,
         email: user.email,
         profilePhoto: user.profilePhoto,
+        phone: user.phone,
         studentId: user.studentId,
         semester: user.semester,
         role: user.role,
