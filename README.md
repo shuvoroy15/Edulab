@@ -1,80 +1,100 @@
-# Edulab — University Library Management System
+# EDULAB — University Library Management System
 
-JavaScript-only full-stack starter for Edulab.
+JavaScript full-stack project:
 
-## Stack
-- Frontend: React + Vite + Tailwind CSS
-- Backend: Node.js + Express
-- Database: MySQL + Prisma ORM
-- Local database: XAMPP MySQL
-- Production target: Vercel (frontend) + Render (API) + managed MySQL
+- Frontend: React, Vite, Tailwind CSS
+- Backend: Node.js, Express
+- Database: MySQL with Prisma ORM
+- Email: Brevo SMTP
+- Deployment targets: Netlify (frontend), Railway (API and MySQL)
 
-## Requirements
-- Node.js 20+
-- XAMPP (MySQL)
-- VS Code
+## Local development
 
-## 1. Create the local database
-1. Start Apache (optional) and MySQL in XAMPP.
-2. Open phpMyAdmin at `http://localhost/phpmyadmin`.
-3. Create a database named `edulab`.
-4. Keep MySQL credentials ready (commonly user `root`, blank password in a default XAMPP setup).
+Requirements: Node.js 20+, npm, and a MySQL database.
 
-## 2. Configure the backend
-```bash
-cd server
-npm install
-copy .env.example .env
-```
-On macOS/Linux use `cp .env.example .env`.
+1. Create a local database named `edulab`.
+2. In `server`, copy `.env.example` to `.env` and set `DATABASE_URL`, `JWT_SECRET`, `CLIENT_URL`, and the Brevo sender/SMTP values.
+3. In `client`, copy `.env.example` to `.env`. Its default API URL is for local development.
+4. Install dependencies and generate Prisma Client:
 
-Update `DATABASE_URL` in `server/.env`:
-```env
-DATABASE_URL="mysql://root:@localhost:3306/edulab"
-JWT_SECRET="replace-with-a-long-random-secret"
-CLIENT_URL="http://localhost:5173"
-PORT=5000
-BREVO_SMTP_HOST="smtp-relay.brevo.com"
-BREVO_SMTP_PORT=587
-BREVO_SMTP_USER="your-brevo-smtp-login"
-BREVO_SMTP_PASS="your-brevo-smtp-key"
-EMAIL_FROM_ADDRESS="verified-sender@example.com"
-```
+   ```sh
+   cd server
+   npm ci
+   npm run prisma:generate
+   npx prisma db push
+   npm test
+   npm run dev
+   ```
 
-Then run:
-```bash
-npx prisma generate
-npx prisma migrate dev --name init
-npm test
-npm run dev
-```
+   Use `db push` only with a new or disposable local development database.
+   Never use it to synchronize a production database.
 
-## 3. Configure the frontend
-Open a second terminal:
-```bash
-cd client
-npm install
-copy .env.example .env
-npm run dev
-```
-Open `http://localhost:5173`.
+   In another terminal:
 
-The client `.env.example` sets `VITE_API_URL` to `http://localhost:5000/api`.
-Use the server `.env.example` and client `.env.example` as templates; never
-commit real credentials. Configure `CLIENT_URL` to the exact deployed frontend
-origin so email links, credentialed requests, and cookie-origin checks agree.
+   ```sh
+   cd client
+   npm ci
+   npm run dev
+   ```
 
-## 4. Important production note
-XAMPP is for local development only. Do not expose your XAMPP computer/MySQL server directly to the public internet. For online deployment, use:
-- Frontend: Vercel
-- Backend API: Render
-- Database: a managed MySQL provider with backups and SSL
+Never commit `.env` files or put credentials in this document.
 
-Set production environment variables on the hosting providers. Never commit `.env` files or real credentials.
+## Netlify frontend
 
-## Current implementation scope
-The frontend includes the public library homepage and student authentication
-screens. The API includes student registration, Brevo email verification and
-resend, login/session/logout, password reset, and profile-photo upload. Book
-catalog CRUD, profile-field editing, borrowing workflows, admin controls, and
-analytics are not currently implemented.
+The root `netlify.toml` sets the client directory as the site base, builds with
+`npm ci && npm run build`, publishes `dist`, and rewrites client-side routes to
+the SPA entry point.
+
+In the Netlify site dashboard, configure the environment variable
+`VITE_API_URL` to the public HTTPS API base URL ending in `/api`, for example
+`https://<your-railway-domain>/api`. The production build fails if this
+variable is missing, is not HTTPS, or does not end in `/api`.
+
+## Railway API and database
+
+Create a Railway service from this repository and set its root directory to
+`/server`. The service uses `server/railway.json` to generate Prisma Client,
+start the API, check `/api/health`, and restart on failure.
+
+Configure these variables in the Railway service settings (do not put actual
+values in source control):
+
+- `DATABASE_URL`: reference the MySQL service's `MYSQL_URL` variable, for
+  example `${{MySQL.MYSQL_URL}}` when the database service is named `MySQL`
+- `JWT_SECRET`: long, random secret
+- `CLIENT_URL`: exact public Netlify site origin, using HTTPS
+- `NODE_ENV`: `production`
+- `BREVO_SMTP_HOST`, `BREVO_SMTP_PORT`, `BREVO_SMTP_USER`, `BREVO_SMTP_PASS`
+- `EMAIL_FROM_ADDRESS` and optionally `EMAIL_FROM_NAME`
+- `PORT`: normally supplied by Railway
+
+The API fails at startup if production `CLIENT_URL` is missing or not HTTPS,
+or if `JWT_SECRET` is shorter than 32 bytes.
+Credentialed CORS and email action URLs both use this origin. Configure
+`VITE_API_URL` in Netlify to point to this API.
+
+Profile photos are stored on local disk by default. To retain them across
+Railway deployments, mount persistent storage at `/app/uploads` and set
+`UPLOAD_DIR=/app/uploads` in the service. Confirm any storage plan and cost in
+Railway before creating a volume. Without persistent storage, uploaded photos
+may disappear after a deployment or restart.
+
+## Prisma migration safety
+
+Production deployment does not automatically run migrations. The tracked
+`prisma/migrations/0_init/migration.sql` is empty, while `server/init.sql` is an
+untracked SQL file. `prisma/initial-schema.migration-draft.sql` is a
+schema-derived review draft outside Prisma's executable migrations directory.
+Do not execute the draft or apply migrations to a production database until its
+schema and `_prisma_migrations` history have been checked and a backup exists.
+The `npm run prisma:deploy` command applies pending migrations; run it only after
+the migration has been reviewed and the database owner has approved the change.
+Do not use `prisma migrate reset` against any persistent database.
+
+## Implemented scope and known gaps
+
+The frontend currently provides a sample-content library landing page and
+student authentication screens. The API implements student registration, email verification/resend,
+login/session/logout, password reset, profile-field updates, and profile photo
+upload. Book catalog CRUD, borrowing workflows, admin controls, and analytics
+are not implemented.

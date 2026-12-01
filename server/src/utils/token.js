@@ -1,37 +1,39 @@
+import {
+  randomInt,
+  createHmac,
+  timingSafeEqual,
+} from "node:crypto";
 
-import { randomBytes, createHash } from "node:crypto";
+function codePepper() {
+  const secret = process.env.OTP_SECRET;
 
-export function generateSecureToken() {
-  return randomBytes(32).toString("hex");
+  if (!secret) {
+    throw new Error("OTP_SECRET is not configured.");
+  }
+
+  return secret;
 }
 
-export function hashToken(token) {
-  return createHash("sha256").update(token).digest("hex");
+function computeCodeHash(userId, code) {
+  return createHmac("sha256", codePepper())
+    .update(`${userId}:${code}`)
+    .digest("hex");
 }
 
-export function createClientActionUrl(path, token) {
-  const configuredUrl =
-    process.env.CLIENT_URL ||
-    (process.env.NODE_ENV === "production"
-      ? ""
-      : "http://localhost:5173");
+export function generateOtpCode() {
+  return String(randomInt(0, 1_000_000)).padStart(6, "0");
+}
 
-  if (!configuredUrl) {
-    throw new Error("CLIENT_URL is not configured.");
+export function hashOtpCode(userId, code) {
+  return computeCodeHash(userId, code);
+}
+
+export function verifyOtpCode(userId, code, stored) {
+  if (typeof stored !== "string" || !/^[a-f\d]{64}$/i.test(stored)) {
+    return false;
   }
 
-  let url;
-
-  try {
-    url = new URL(path, configuredUrl);
-  } catch {
-    throw new Error("CLIENT_URL must be a valid absolute URL.");
-  }
-
-  if (!["http:", "https:"].includes(url.protocol)) {
-    throw new Error("CLIENT_URL must use HTTP or HTTPS.");
-  }
-
-  url.searchParams.set("token", token);
-  return url.toString();
+  const actual = Buffer.from(stored, "hex");
+  const expected = Buffer.from(computeCodeHash(userId, code), "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
 }

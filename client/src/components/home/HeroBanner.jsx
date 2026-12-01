@@ -178,8 +178,8 @@ export default function HeroBanner({ stats = DEFAULT_STATS, onRequest }) {
             "radial-gradient(560px circle at var(--mx, 70%) var(--my, 30%), rgba(214,168,79,0.14), transparent 60%)",
         }}
       />
-      <div className="hb-drift absolute -right-32 top-10 -z-10 h-96 w-96 rounded-full bg-[#D6A84F]/10 blur-3xl" />
-      <div className="hb-drift absolute -bottom-40 -left-20 -z-10 h-96 w-96 rounded-full bg-blue-400/10 blur-3xl [animation-delay:-7s]" />
+      <div className="absolute -right-32 top-10 -z-10 h-96 w-96 rounded-full bg-[#D6A84F]/10 blur-3xl" />
+      <div className="absolute -bottom-40 -left-20 -z-10 h-96 w-96 rounded-full bg-blue-400/10 blur-3xl" />
 
       {/* Content */}
       <div className="relative mx-auto w-full max-w-7xl px-6 pb-16 pt-32 md:px-10 lg:px-12 lg:pt-36">

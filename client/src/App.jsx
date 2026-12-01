@@ -3,6 +3,7 @@ import { UserCircle } from "lucide-react";
 
 import AuthPage from "./pages/AuthPage.jsx";
 import Home from "./pages/Home.jsx";
+import SmoothScroll from "./components/home/SmoothScroll.jsx";
 import api from "./services/api";
 
 // Backend URL
@@ -239,6 +240,8 @@ export default function App() {
   // Homepage with the authentication popup on top
   return (
     <>
+      <SmoothScroll />
+
       <Home
         user={user}
         checkingSession={checkingSession}

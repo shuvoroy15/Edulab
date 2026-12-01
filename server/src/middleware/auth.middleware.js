@@ -30,7 +30,7 @@ export async function authenticateUser(req, res, next) {
       }
     );
 
-    const user = await prisma.user.findUnique({
+    const storedUser = await prisma.user.findUnique({
       where: {
         id: decoded.userId,
       },
@@ -45,10 +45,17 @@ export async function authenticateUser(req, res, next) {
         role: true,
         isVerified: true,
         isActive: true,
+        tokenVersion: true,
       },
     });
+    const { tokenVersion, ...user } = storedUser || {};
 
-    if (!user || !user.isActive || !user.isVerified) {
+    if (
+      !user ||
+      !user.isActive ||
+      !user.isVerified ||
+      decoded.tokenVersion !== tokenVersion
+    ) {
       return res.status(401).json({
         success: false,
         message: "Your account is unavailable. Please login again.",

@@ -9,8 +9,9 @@ const __dirname = path.dirname(__filename);
 
 // Upload folder: server/uploads/profile-photos
 const uploadDirectory = path.resolve(
-  __dirname,
-  "../../uploads/profile-photos"
+  process.env.UPLOAD_DIR
+    ? path.resolve(process.env.UPLOAD_DIR, "profile-photos")
+    : path.resolve(__dirname, "../../uploads/profile-photos")
 );
 
 // Automatically create folder if it does not exist

@@ -1,6 +1,29 @@
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:5000/api";
+const configuredApiUrl = import.meta.env.VITE_API_URL;
+
+if (import.meta.env.PROD && !configuredApiUrl) {
+  throw new Error("VITE_API_URL must be configured for production builds.");
+}
+
+const API_BASE_URL = (
+  configuredApiUrl || "http://localhost:5000/api"
+).replace(/\/+$/, "");
+
+if (import.meta.env.PROD) {
+  let apiUrl;
+
+  try {
+    apiUrl = new URL(API_BASE_URL);
+  } catch {
+    throw new Error("VITE_API_URL must be an absolute HTTPS URL in production.");
+  }
+
+  if (apiUrl.protocol !== "https:") {
+    throw new Error("VITE_API_URL must use HTTPS in production.");
+  }
+}
+
+export const API_ORIGIN = API_BASE_URL.replace(/\/api\/?$/i, "");
 
 const api = {
   async request(endpoint, options = {}) {

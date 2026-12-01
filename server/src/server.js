@@ -2,21 +2,37 @@
 import "dotenv/config";
 import app from "./app.js";
 import prisma from "./config/database.js";
+import {
+  validateJwtSecret,
+  validateOtpSecret,
+} from "./config/security.js";
+import { cleanupExpiredOtpCodes } from "./services/otp-cleanup.service.js";
 
 const port = Number(process.env.PORT || 5000);
 
 let server;
+let cleanupTimer;
 
 async function startServer() {
   try {
+    validateJwtSecret(process.env.JWT_SECRET, process.env.NODE_ENV);
+    validateOtpSecret(process.env.OTP_SECRET, process.env.NODE_ENV);
+
     // Connect to MySQL database
     await prisma.$connect();
 
     console.log("Edulab database connected successfully");
+    await cleanupExpiredOtpCodes();
+    cleanupTimer = setInterval(() => {
+      cleanupExpiredOtpCodes().catch((error) => {
+        console.error("Expired OTP cleanup failed:", error.message);
+      });
+    }, 60 * 60 * 1000);
+    cleanupTimer.unref();
 
     // Start Express server
     server = app.listen(port, () => {
-      console.log(`Edulab API listening on http://localhost:${port}`);
+      console.log(`Edulab API listening on port ${port}`);
     });
   } catch (error) {
     console.error("Failed to start Edulab server:", error);
@@ -27,6 +43,7 @@ async function startServer() {
 
 async function shutdown(signal) {
   console.log(`${signal} received. Shutting down Edulab server...`);
+  clearInterval(cleanupTimer);
 
   if (server) {
     server.close(async () => {

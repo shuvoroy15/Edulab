@@ -183,8 +183,11 @@ export default function Header({
 
   useEffect(() => {
     document.body.style.overflow = mobileMenuOpen ? "hidden" : "";
+    if (mobileMenuOpen) window.__lenis?.stop();
+    else window.__lenis?.start();
     return () => {
       document.body.style.overflow = "";
+      window.__lenis?.start();
     };
   }, [mobileMenuOpen]);
 
@@ -241,7 +244,7 @@ export default function Header({
           </span>
 
           <span className="font-display text-2xl font-extrabold tracking-tight">
-            Edulab<span className="text-[#D6A84F]">.</span>
+            edulab<span className="text-[#D6A84F]">.</span>
           </span>
         </a>
 

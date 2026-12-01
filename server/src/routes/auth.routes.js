@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 
 import {
@@ -13,12 +12,14 @@ import {
   loginStudent,
   forgotPassword,
   resetPassword,
+  updateProfile,
   updateProfilePhoto,
 } from "../controllers/auth.controller.js";
 
 import {
   authenticateUser,
 } from "../middleware/auth.middleware.js";
+import { otpRateLimit } from "../middleware/otp-rate-limit.middleware.js";
 import { authCookieOptions } from "../utils/auth-cookie.js";
 
 import {
@@ -34,6 +35,8 @@ const router = Router();
 
 const registrationValidation = [
   body("fullName")
+    .isString()
+    .bail()
     .trim()
     .notEmpty()
     .withMessage("Full name is required.")
@@ -41,10 +44,11 @@ const registrationValidation = [
     .withMessage("Full name cannot exceed 150 characters."),
 
   body("email")
+    .isString()
+    .bail()
     .trim()
     .isEmail()
-    .withMessage("Please provide a valid email address.")
-    .normalizeEmail(),
+    .withMessage("Please provide a valid email address."),
 
   body("password")
     .isString()
@@ -74,16 +78,23 @@ const registrationValidation = [
 ];
 
 // ======================================
-// EMAIL VERIFICATION VALIDATION
+// EMAIL VERIFICATION VALIDATION (6-digit code)
 // ======================================
 
 const verificationValidation = [
-  body("token")
+  body("email")
     .isString()
-    .notEmpty()
-    .withMessage("Verification token is required.")
-    .isLength({ min: 64, max: 64 })
-    .withMessage("Invalid verification token."),
+    .bail()
+    .trim()
+    .isEmail()
+    .withMessage("Please provide a valid email address."),
+
+  body("code")
+    .isString()
+    .bail()
+    .trim()
+    .matches(/^\d{6}$/)
+    .withMessage("Please enter the 6-digit code."),
 ];
 
 // ======================================
@@ -92,10 +103,11 @@ const verificationValidation = [
 
 const resendVerificationValidation = [
   body("email")
+    .isString()
+    .bail()
     .trim()
     .isEmail()
-    .withMessage("Please provide a valid email address.")
-    .normalizeEmail(),
+    .withMessage("Please provide a valid email address."),
 ];
 
 // ======================================
@@ -104,10 +116,11 @@ const resendVerificationValidation = [
 
 const loginValidation = [
   body("email")
+    .isString()
+    .bail()
     .trim()
     .isEmail()
-    .withMessage("Please provide a valid email address.")
-    .normalizeEmail(),
+    .withMessage("Please provide a valid email address."),
 
   body("password")
     .isString()
@@ -125,10 +138,11 @@ const loginValidation = [
 
 const forgotPasswordValidation = [
   body("email")
+    .isString()
+    .bail()
     .trim()
     .isEmail()
-    .withMessage("Please provide a valid email address.")
-    .normalizeEmail(),
+    .withMessage("Please provide a valid email address."),
 ];
 
 // ======================================
@@ -136,12 +150,19 @@ const forgotPasswordValidation = [
 // ======================================
 
 const resetPasswordValidation = [
-  body("token")
+  body("email")
     .isString()
-    .notEmpty()
-    .withMessage("Password reset token is required.")
-    .isLength({ min: 64, max: 64 })
-    .withMessage("Invalid password reset token."),
+    .bail()
+    .trim()
+    .isEmail()
+    .withMessage("Please provide a valid email address."),
+
+  body("code")
+    .isString()
+    .bail()
+    .trim()
+    .matches(/^\d{6}$/)
+    .withMessage("Please enter the 6-digit code."),
 
   body("newPassword")
     .isString()
@@ -150,6 +171,45 @@ const resetPasswordValidation = [
     .bail()
     .custom((value) => Buffer.byteLength(value, "utf8") <= 72)
     .withMessage("Password must be 8-72 characters and at most 72 bytes."),
+];
+
+// ======================================
+// PROFILE UPDATE VALIDATION
+// ======================================
+
+const profileValidation = [
+  body("fullName")
+    .isString()
+    .bail()
+    .trim()
+    .notEmpty()
+    .withMessage("Full name is required.")
+    .isLength({ max: 150 })
+    .withMessage("Full name cannot exceed 150 characters."),
+
+  body("studentId")
+    .optional({ values: "falsy" })
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ max: 80 })
+    .withMessage("Student ID cannot exceed 80 characters."),
+
+  body("semester")
+    .optional({ values: "falsy" })
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ max: 40 })
+    .withMessage("Semester cannot exceed 40 characters."),
+
+  body("phone")
+    .optional({ values: "falsy" })
+    .isString()
+    .bail()
+    .trim()
+    .isLength({ max: 30 })
+    .withMessage("Phone cannot exceed 30 characters."),
 ];
 
 // ======================================
@@ -192,17 +252,27 @@ router.post(
   registerStudent
 );
 
-// Email Verification
+// Email Verification (email + 6-digit code)
 router.post(
   "/verify-email",
+  otpRateLimit({
+    route: "verify-email",
+    maxPerIp: 60,
+    maxPerEmail: 20,
+  }),
   verificationValidation,
   validateRequest,
   verifyStudentEmail
 );
 
-// Resend Verification Email
+// Resend Verification Code
 router.post(
   "/resend-verification",
+  otpRateLimit({
+    route: "resend-verification",
+    maxPerIp: 10,
+    maxPerEmail: 5,
+  }),
   resendVerificationValidation,
   validateRequest,
   resendVerificationEmail
@@ -230,6 +300,15 @@ router.get(
   }
 );
 
+// Update profile fields
+router.patch(
+  "/profile",
+  authenticateUser,
+  profileValidation,
+  validateRequest,
+  updateProfile
+);
+
 // Update Profile Photo
 router.patch(
   "/profile/photo",
@@ -251,17 +330,28 @@ router.post(
   }
 );
 
-// Forgot Password
+// Forgot Password (sends a 6-digit code)
 router.post(
   "/forgot-password",
+  otpRateLimit({
+    route: "forgot-password",
+    maxPerIp: 20,
+    maxPerEmail: 5,
+    genericSuccess: true,
+  }),
   forgotPasswordValidation,
   validateRequest,
   forgotPassword
 );
 
-// Reset Password
+// Reset password with the emailed 6-digit code.
 router.post(
   "/reset-password",
+  otpRateLimit({
+    route: "reset-password",
+    maxPerIp: 60,
+    maxPerEmail: 20,
+  }),
   resetPasswordValidation,
   validateRequest,
   resetPassword

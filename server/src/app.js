@@ -6,17 +6,13 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 import authRoutes from "./routes/auth.routes.js";
+import { resolveClientOrigin } from "./config/client-origin.js";
 
 const app = express();
-const configuredClientUrl = new URL(
-  process.env.CLIENT_URL || "http://localhost:5173"
+const clientOrigin = resolveClientOrigin(
+  process.env.CLIENT_URL,
+  process.env.NODE_ENV
 );
-
-if (!["http:", "https:"].includes(configuredClientUrl.protocol)) {
-  throw new Error("CLIENT_URL must use HTTP or HTTPS.");
-}
-
-const clientOrigin = configuredClientUrl.origin;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -55,10 +51,9 @@ app.use((req, res, next) => {
 // STATIC PROFILE PHOTO FILES
 // ======================================
 
-const uploadsDirectory = path.resolve(
-  __dirname,
-  "../uploads"
-);
+const uploadsDirectory = process.env.UPLOAD_DIR
+  ? path.resolve(process.env.UPLOAD_DIR)
+  : path.resolve(__dirname, "../uploads");
 
 app.use(
   "/uploads",

@@ -1,59 +1,131 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { detectImageMimeType } from "../src/middleware/upload.middleware.js";
-import { createClientActionUrl } from "../src/utils/token.js";
+import { otpRateLimit } from "../src/middleware/otp-rate-limit.middleware.js";
+import {
+  generateOtpCode,
+  hashOtpCode,
+  verifyOtpCode,
+} from "../src/utils/token.js";
 import { authCookieOptions } from "../src/utils/auth-cookie.js";
+import { resolveClientOrigin } from "../src/config/client-origin.js";
+import {
+  validateJwtSecret,
+  validateOtpSecret,
+} from "../src/config/security.js";
 
-test("verification and reset links use the configured frontend origin", () => {
-  const previousClientUrl = process.env.CLIENT_URL;
-  process.env.CLIENT_URL = "https://library.example.edu/";
+test("production client origins must be explicit HTTPS origins", () => {
+  assert.throws(
+    () => resolveClientOrigin(undefined, "production"),
+    /CLIENT_URL must be configured in production/
+  );
+  assert.throws(
+    () => resolveClientOrigin("http://library.example", "production"),
+    /CLIENT_URL must use HTTPS in production/
+  );
+  assert.equal(
+    resolveClientOrigin("https://library.example/path", "production"),
+    "https://library.example"
+  );
+  assert.equal(
+    resolveClientOrigin(undefined, "development"),
+    "http://localhost:5173"
+  );
+});
 
+test("OTP secret is required and sufficiently long in production", () => {
+  assert.throws(
+    () => validateOtpSecret(undefined, "development"),
+    /OTP_SECRET must be configured/
+  );
+  assert.throws(
+    () => validateOtpSecret("short", "production"),
+    /OTP_SECRET must contain at least 32 bytes/
+  );
+  assert.doesNotThrow(() => validateOtpSecret("a".repeat(32), "production"));
+});
+
+test("production JWT secrets must have sufficient length", () => {
+  assert.throws(
+    () => validateJwtSecret("too-short", "production"),
+    /JWT_SECRET must contain at least 32 bytes in production/
+  );
+  assert.doesNotThrow(
+    () => validateJwtSecret("a".repeat(32), "production")
+  );
+  assert.doesNotThrow(() => validateJwtSecret(undefined, "development"));
+});
+
+test("OTP codes use six digits and store only a timing-safe HMAC", () => {
+  const previousSecret = process.env.OTP_SECRET;
+  process.env.OTP_SECRET = "otp-helper-test-secret";
   try {
-    const url = new URL(
-      createClientActionUrl("/verify-email", "a token&value")
-    );
-    const resetUrl = new URL(
-      createClientActionUrl("/reset-password", "reset-token")
-    );
-
-    assert.equal(url.origin, "https://library.example.edu");
-    assert.equal(url.pathname, "/verify-email");
-    assert.equal(url.searchParams.get("token"), "a token&value");
-    assert.equal(resetUrl.pathname, "/reset-password");
-    assert.equal(resetUrl.searchParams.get("token"), "reset-token");
+    const code = generateOtpCode();
+    const hash = hashOtpCode(17, code);
+    assert.match(code, /^\d{6}$/);
+    assert.match(hash, /^[a-f\d]{64}$/);
+    assert.equal(verifyOtpCode(17, code, hash), true);
+    assert.equal(verifyOtpCode(18, code, hash), false);
+    assert.equal(verifyOtpCode(17, "000000", hash), false);
   } finally {
-    if (previousClientUrl === undefined) {
-      delete process.env.CLIENT_URL;
-    } else {
-      process.env.CLIENT_URL = previousClientUrl;
-    }
+    if (previousSecret === undefined) delete process.env.OTP_SECRET;
+    else process.env.OTP_SECRET = previousSecret;
   }
 });
 
-test("production action links require an explicit frontend URL", () => {
-  const previousClientUrl = process.env.CLIENT_URL;
-  const previousNodeEnv = process.env.NODE_ENV;
-  delete process.env.CLIENT_URL;
-  process.env.NODE_ENV = "production";
-
-  try {
-    assert.throws(
-      () => createClientActionUrl("/reset-password", "token"),
-      /CLIENT_URL is not configured/
-    );
-  } finally {
-    if (previousClientUrl === undefined) {
-      delete process.env.CLIENT_URL;
-    } else {
-      process.env.CLIENT_URL = previousClientUrl;
+test("OTP rate limits enforce independent IP and normalized-email quotas", () => {
+  const response = () => ({
+    statusCode: null,
+    body: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  });
+  const byIp = otpRateLimit({
+    route: `test-ip-${Date.now()}`,
+    maxPerIp: 1,
+    maxPerEmail: 5,
+  });
+  const firstIpResponse = response();
+  let nextCalled = false;
+  byIp(
+    { ip: "192.0.2.1", body: { email: "one@example.test" } },
+    firstIpResponse,
+    () => {
+      nextCalled = true;
     }
+  );
+  assert.equal(nextCalled, true);
+  const blockedIpResponse = response();
+  byIp(
+    { ip: "192.0.2.1", body: { email: "two@example.test" } },
+    blockedIpResponse,
+    () => assert.fail("over-limit IP should be rejected")
+  );
+  assert.equal(blockedIpResponse.statusCode, 429);
 
-    if (previousNodeEnv === undefined) {
-      delete process.env.NODE_ENV;
-    } else {
-      process.env.NODE_ENV = previousNodeEnv;
-    }
-  }
+  const byEmail = otpRateLimit({
+    route: `test-email-${Date.now()}`,
+    maxPerIp: 5,
+    maxPerEmail: 1,
+  });
+  byEmail(
+    { ip: "192.0.2.2", body: { email: " Student@Example.test " } },
+    response(),
+    () => {}
+  );
+  const blockedEmailResponse = response();
+  byEmail(
+    { ip: "192.0.2.3", body: { email: "student@example.test" } },
+    blockedEmailResponse,
+    () => assert.fail("over-limit email should be rejected")
+  );
+  assert.equal(blockedEmailResponse.statusCode, 429);
 });
 
 test("photo uploads must match supported image file signatures", () => {

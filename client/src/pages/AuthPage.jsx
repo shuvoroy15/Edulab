@@ -22,6 +22,8 @@ import {
 
 import api from "../services/api";
 
+const CODE_LENGTH = 6;
+
 const createEmptyForm = () => ({
   fullName: "",
   email: "",
@@ -51,7 +53,96 @@ const getStrength = (value) => {
   return score;
 };
 
-/* AuthPage is now a popup: render it ON TOP of <Home />, do not replace Home.
+/* ======================================
+   6-DIGIT CODE INPUT
+   Six boxes, auto-advance, backspace, arrow keys and paste support.
+   ====================================== */
+function CodeInput({ value, onChange, disabled }) {
+  const refs = useRef([]);
+  const digits = Array.from({ length: CODE_LENGTH }, (_, i) => value[i] || "");
+
+  const focusBox = (i) => {
+    const el = refs.current[Math.max(0, Math.min(CODE_LENGTH - 1, i))];
+    el?.focus();
+    el?.select();
+  };
+
+  const handleChange = (i, e) => {
+    const typed = e.target.value.replace(/\D/g, "");
+
+    if (!typed) {
+      // box cleared
+      onChange(value.slice(0, i) + value.slice(i + 1));
+      return;
+    }
+
+    const next = digits.slice();
+    typed
+      .split("")
+      .slice(0, CODE_LENGTH - i)
+      .forEach((d, k) => {
+        next[i + k] = d;
+      });
+
+    onChange(next.join("").slice(0, CODE_LENGTH));
+    focusBox(i + typed.length);
+  };
+
+  const handleKeyDown = (i, e) => {
+    if (e.key === "Backspace" && !digits[i] && i > 0) {
+      e.preventDefault();
+      onChange(value.slice(0, i - 1) + value.slice(i));
+      focusBox(i - 1);
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      focusBox(i - 1);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      focusBox(i + 1);
+    }
+  };
+
+  const handlePaste = (e) => {
+    const pasted = e.clipboardData
+      .getData("text")
+      .replace(/\D/g, "")
+      .slice(0, CODE_LENGTH);
+
+    if (!pasted) return;
+
+    e.preventDefault();
+    onChange(pasted);
+    focusBox(pasted.length >= CODE_LENGTH ? CODE_LENGTH - 1 : pasted.length);
+  };
+
+  return (
+    <div className="flex justify-center gap-2 sm:gap-2.5" onPaste={handlePaste}>
+      {digits.map((digit, i) => (
+        <input
+          key={i}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          autoComplete={i === 0 ? "one-time-code" : "off"}
+          aria-label={`Digit ${i + 1} of ${CODE_LENGTH}`}
+          value={digit}
+          disabled={disabled}
+          onChange={(e) => handleChange(i, e)}
+          onKeyDown={(e) => handleKeyDown(i, e)}
+          onFocus={(e) => e.target.select()}
+          className={`h-14 w-11 rounded-xl border bg-slate-50/60 text-center text-xl font-bold text-[#142B45] outline-none transition duration-200 hover:border-slate-300 focus:border-[#D6A84F] focus:bg-white focus:ring-4 focus:ring-[#D6A84F]/15 disabled:opacity-60 sm:w-12 ${
+            digit ? "border-[#D6A84F]/60" : "border-slate-200"
+          }`}
+        />
+      ))}
+    </div>
+  );
+}
+
+/* AuthPage is a popup: render it ON TOP of <Home />, do not replace Home.
    Closing (X, Esc, click outside) calls onBack. */
 export default function AuthPage({ onBack, onLogin }) {
   const [mode, setMode] = useState("login");
@@ -59,11 +150,14 @@ export default function AuthPage({ onBack, onLogin }) {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState(null);
 
+  // email verification
   const [verificationEmail, setVerificationEmail] = useState("");
   const [verificationStatus, setVerificationStatus] = useState("pending");
+  const [verificationCode, setVerificationCode] = useState("");
 
-  const [resetToken, setResetToken] = useState("");
-  const verificationStarted = useRef(false);
+  // password reset
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetCode, setResetCode] = useState("");
 
   const [profilePhoto, setProfilePhoto] = useState(null);
   const [photoPreview, setPhotoPreview] = useState("");
@@ -73,8 +167,6 @@ export default function AuthPage({ onBack, onLogin }) {
   const [cooldown, setCooldown] = useState(0);
   const [unlocked, setUnlocked] = useState({});
   const dialogRef = useRef(null);
-  const channelRef = useRef(null);
-  const modeRef = useRef("login");
 
   // ======================================
   // FORM HELPERS
@@ -94,6 +186,9 @@ export default function AuthPage({ onBack, onLogin }) {
   const changeMode = (nextMode) => {
     setForm(createEmptyForm());
     setVerificationEmail("");
+    setVerificationCode("");
+    setResetEmail("");
+    setResetCode("");
     setMode(nextMode);
     setMessage(null);
     setShowPassword(false);
@@ -106,8 +201,10 @@ export default function AuthPage({ onBack, onLogin }) {
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    window.__lenis?.stop();
     return () => {
       document.body.style.overflow = previousOverflow;
+      window.__lenis?.start();
     };
   }, []);
 
@@ -138,49 +235,6 @@ export default function AuthPage({ onBack, onLogin }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onBack]);
 
-  // ======================================
-  // CROSS-TAB SYNC
-  // A link opened from an email always lands in a new tab. The new tab tells
-  // the original tab when verification / password reset is done, so the
-  // original tab updates itself and the user can carry on there.
-  // ======================================
-
-  useEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
-
-  useEffect(() => {
-    if (typeof BroadcastChannel === "undefined") return undefined;
-
-    const channel = new BroadcastChannel("edulab-auth");
-    channelRef.current = channel;
-
-    channel.onmessage = (event) => {
-      const type = event.data?.type;
-
-      if (type === "email-verified" && modeRef.current === "verify") {
-        setVerificationStatus("verified");
-        setMessage({
-          type: "success",
-          text: "Email verified successfully. You can now log in.",
-        });
-      }
-
-      if (type === "password-reset" && modeRef.current === "forgot") {
-        changeMode("login");
-        setMessage({
-          type: "success",
-          text: "Password reset successful. Please log in.",
-        });
-      }
-    };
-
-    return () => {
-      channel.close();
-      channelRef.current = null;
-    };
-  }, []);
-
   // Fields start read-only so the browser cannot auto-fill saved logins.
   // They unlock the moment the user focuses them.
   useEffect(() => {
@@ -198,7 +252,7 @@ export default function AuthPage({ onBack, onLogin }) {
         ?.focus();
     }, 120);
     return () => clearTimeout(id);
-  }, [mode]);
+  }, [mode, verificationStatus]);
 
   // ======================================
   // PROFILE PHOTO PREVIEW
@@ -254,92 +308,6 @@ export default function AuthPage({ onBack, onLogin }) {
   };
 
   // ======================================
-  // EMAIL VERIFICATION
-  // ======================================
-
-  const handleVerify = async (token) => {
-    if (!token) {
-      setVerificationStatus("error");
-
-      showMessage(
-        "error",
-        "Invalid or missing verification link. Please request a new email."
-      );
-
-      return;
-    }
-
-    try {
-      setLoading(true);
-      setVerificationStatus("verifying");
-      setMessage(null);
-
-      const data = await api.post("/auth/verify-email", {
-        token,
-      });
-
-      setVerificationStatus("verified");
-      channelRef.current?.postMessage({ type: "email-verified" });
-      window.history.replaceState({}, document.title, "/");
-
-      showMessage(
-        "success",
-        data.message || "Email verified successfully. You can now log in."
-      );
-    } catch (error) {
-      setVerificationStatus("error");
-
-      showMessage("error", error.message || "Email verification failed.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // ======================================
-  // AUTOMATIC EMAIL VERIFICATION
-  // ======================================
-
-  useEffect(() => {
-    const currentPath = window.location.pathname;
-    const params = new URLSearchParams(window.location.search);
-
-    if (currentPath === "/verify-email") {
-      if (verificationStarted.current) {
-        return;
-      }
-
-      verificationStarted.current = true;
-      const token = params.get("token");
-      setMode("verify");
-
-      if (!token) {
-        setVerificationStatus("error");
-        showMessage("error", "Verification link is missing or invalid.");
-        return;
-      }
-
-      window.history.replaceState({}, document.title, currentPath);
-      handleVerify(token);
-      return;
-    }
-
-    if (currentPath === "/reset-password") {
-      setMode("reset");
-      const token = params.get("token");
-
-      if (token) {
-        setResetToken(token);
-        window.history.replaceState({}, document.title, "/");
-      } else {
-        showMessage(
-          "error",
-          "Password reset link is missing its token. Request a new reset email."
-        );
-      }
-    }
-  }, []);
-
-  // ======================================
   // RESEND COOLDOWN (UI only)
   // ======================================
 
@@ -350,8 +318,49 @@ export default function AuthPage({ onBack, onLogin }) {
   }, [cooldown]);
 
   // ======================================
-  // RESEND VERIFICATION EMAIL
+  // EMAIL VERIFICATION (6-digit code)
   // ======================================
+
+  const handleVerifyCode = async (e) => {
+    e?.preventDefault();
+    setMessage(null);
+
+    if (!verificationEmail) {
+      return showMessage(
+        "error",
+        "Email address not found. Please go back and sign in again."
+      );
+    }
+
+    if (verificationCode.length !== CODE_LENGTH) {
+      return showMessage("error", "Please enter the 6-digit code from your email.");
+    }
+
+    try {
+      setLoading(true);
+
+      const data = await api.post("/auth/verify-email", {
+        email: verificationEmail,
+        code: verificationCode,
+      });
+
+      setVerificationStatus("verified");
+      setVerificationCode("");
+
+      showMessage(
+        "success",
+        data.message || "Email verified successfully. You can now log in."
+      );
+    } catch (error) {
+      setVerificationCode("");
+      showMessage(
+        "error",
+        error.message || "Verification failed. Please check the code and try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleResendVerification = async () => {
     if (!verificationEmail) {
@@ -371,15 +380,16 @@ export default function AuthPage({ onBack, onLogin }) {
         email: verificationEmail,
       });
 
+      setVerificationCode("");
       showMessage(
         "success",
-        data.message || "Please check your email for the verification link."
+        data.message || "A new 6-digit code has been sent to your email."
       );
       setCooldown(30);
     } catch (error) {
       showMessage(
         "error",
-        error.message || "Unable to resend verification email."
+        error.message || "Unable to resend the verification code."
       );
     } finally {
       setLoading(false);
@@ -417,10 +427,11 @@ export default function AuthPage({ onBack, onLogin }) {
       await api.post("/auth/register", formData);
 
       setVerificationEmail(form.email.trim().toLowerCase());
-
+      setVerificationCode("");
       setVerificationStatus("pending");
       setMode("verify");
       setMessage(null);
+      setCooldown(30);
 
       setProfilePhoto(null);
 
@@ -428,6 +439,7 @@ export default function AuthPage({ onBack, onLogin }) {
     } catch (error) {
       if (error.data?.accountCreated) {
         setVerificationEmail(form.email.trim().toLowerCase());
+        setVerificationCode("");
         setForm(createEmptyForm());
         setVerificationStatus("pending");
         setMode("verify");
@@ -476,9 +488,11 @@ export default function AuthPage({ onBack, onLogin }) {
         error.status === 403 &&
         error.message === "Please verify your email before logging in."
       ) {
+        // Account exists but is not verified yet: ask for the code.
         setVerificationEmail(form.email.trim().toLowerCase());
+        setVerificationCode("");
         setForm(createEmptyForm());
-        setVerificationStatus("error");
+        setVerificationStatus("pending");
         setMode("verify");
       }
 
@@ -493,24 +507,31 @@ export default function AuthPage({ onBack, onLogin }) {
   };
 
   // ======================================
-  // FORGOT PASSWORD
+  // FORGOT PASSWORD (sends a 6-digit code)
   // ======================================
 
   const handleForgotPassword = async (e) => {
     e.preventDefault();
     setMessage(null);
 
+    const email = form.email.trim().toLowerCase();
+
     try {
       setLoading(true);
 
-      const data = await api.post("/auth/forgot-password", {
-        email: form.email,
-      });
+      const data = await api.post("/auth/forgot-password", { email });
 
+      // Move on to the code + new password step.
+      setResetEmail(email);
+      setResetCode("");
+      setForm(createEmptyForm());
+      setShowPassword(false);
+      setCooldown(30);
+      setMode("reset");
       showMessage(
         "success",
         data.message ||
-          "If an account exists with this email, password reset instructions will be sent."
+          "If an account exists with this email, a 6-digit reset code has been sent."
       );
     } catch (error) {
       showMessage("error", error.message || "Request failed.");
@@ -519,30 +540,54 @@ export default function AuthPage({ onBack, onLogin }) {
     }
   };
 
+  const handleResendResetCode = async () => {
+    if (!resetEmail) {
+      return showMessage("error", "Email address not found. Please start again.");
+    }
+
+    try {
+      setLoading(true);
+      setMessage(null);
+
+      const data = await api.post("/auth/forgot-password", {
+        email: resetEmail,
+      });
+
+      setResetCode("");
+      setCooldown(30);
+      showMessage(
+        "success",
+        data.message || "A new 6-digit code has been sent to your email."
+      );
+    } catch (error) {
+      showMessage("error", error.message || "Unable to resend the code.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // ======================================
-  // RESET PASSWORD
+  // RESET PASSWORD (code + new password)
   // ======================================
 
   const handleResetPassword = async (e) => {
     e.preventDefault();
     setMessage(null);
 
-    if (form.newPassword !== form.confirmPassword) {
-      return showMessage("error", "Passwords do not match.");
+    if (resetCode.length !== CODE_LENGTH) {
+      return showMessage("error", "Please enter the 6-digit code from your email.");
     }
 
-    if (!/^[a-f0-9]{64}$/i.test(resetToken)) {
-      return showMessage(
-        "error",
-        "This reset link is invalid or missing its token. Request a new reset email."
-      );
+    if (form.newPassword !== form.confirmPassword) {
+      return showMessage("error", "Passwords do not match.");
     }
 
     try {
       setLoading(true);
 
       const data = await api.post("/auth/reset-password", {
-        token: resetToken,
+        email: resetEmail,
+        code: resetCode,
         newPassword: form.newPassword,
       });
 
@@ -550,20 +595,12 @@ export default function AuthPage({ onBack, onLogin }) {
         data.message || "Password reset successful. Please log in.";
 
       showMessage("success", successMessage);
-      channelRef.current?.postMessage({ type: "password-reset" });
 
-      setForm((previous) => ({
-        ...previous,
-        password: "",
-        newPassword: "",
-        confirmPassword: "",
-      }));
-      setResetToken("");
-
-      window.history.replaceState({}, document.title, "/");
+      setForm(createEmptyForm());
+      setResetCode("");
 
       setTimeout(() => {
-        setVerificationEmail("");
+        setResetEmail("");
         setMode("login");
         setShowPassword(false);
         setMessage({
@@ -572,6 +609,7 @@ export default function AuthPage({ onBack, onLogin }) {
         });
       }, 1200);
     } catch (error) {
+      setResetCode("");
       showMessage("error", error.message || "Password reset failed.");
     } finally {
       setForm((previous) => ({
@@ -641,7 +679,6 @@ export default function AuthPage({ onBack, onLogin }) {
 
   const renderPassword = (name, label, placeholder, options = {}) => {
     const { showStrength = false, matchWith } = options;
-    const canRevealPassword = mode !== "reset";
     const value = form[name];
     const strength = getStrength(value);
 
@@ -660,7 +697,7 @@ export default function AuthPage({ onBack, onLogin }) {
           <input
             id={name}
             name={name}
-            type={canRevealPassword && showPassword ? "text" : "password"}
+            type={showPassword ? "text" : "password"}
             value={value}
             onChange={updateField}
             placeholder={placeholder}
@@ -673,16 +710,14 @@ export default function AuthPage({ onBack, onLogin }) {
             onFocus={() => unlockField(name)}
           />
 
-          {canRevealPassword && (
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-[#142B45]"
-              aria-label={showPassword ? "Hide password" : "Show password"}
-            >
-              {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowPassword(!showPassword)}
+            className="absolute right-3 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-[#142B45]"
+            aria-label={showPassword ? "Hide password" : "Show password"}
+          >
+            {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+          </button>
         </div>
 
         {showStrength && value && (
@@ -800,10 +835,10 @@ export default function AuthPage({ onBack, onLogin }) {
   // SUBMIT BUTTON
   // ======================================
 
-  const submitButton = (text) => (
+  const submitButton = (text, disabled = false) => (
     <button
       type="submit"
-      disabled={loading}
+      disabled={loading || disabled}
       className="group relative flex w-full items-center justify-center gap-2 overflow-hidden rounded-xl bg-[#142B45] px-5 py-4 text-sm font-bold text-white shadow-lg shadow-[#142B45]/20 transition duration-300 hover:-translate-y-0.5 hover:bg-[#1d3b5d] hover:shadow-xl hover:shadow-[#142B45]/25 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#D6A84F]/40 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:translate-y-0 motion-reduce:transition-none"
     >
       <span
@@ -838,6 +873,18 @@ export default function AuthPage({ onBack, onLogin }) {
     </button>
   );
 
+  // Shared resend button for both verification and password reset
+  const resendButton = (onClick) => (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={loading || cooldown > 0}
+      className="w-full rounded-xl border border-[#D6A84F] px-5 py-3.5 font-bold text-[#96702D] transition hover:bg-[#D6A84F]/10 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {cooldown > 0 ? `Resend available in ${cooldown}s` : "Resend Code"}
+    </button>
+  );
+
   // ======================================
   // EMAIL VERIFICATION UI
   // ======================================
@@ -846,7 +893,7 @@ export default function AuthPage({ onBack, onLogin }) {
     return (
       <div className="space-y-5">
         {verificationStatus === "pending" && (
-          <>
+          <form onSubmit={handleVerifyCode} className="space-y-5">
             <div className="rounded-2xl border border-[#D6A84F]/25 bg-[#D6A84F]/[0.07] p-6 text-center">
               <div className="relative mx-auto mb-4 flex h-16 w-16 items-center justify-center">
                 <span className="absolute inset-0 animate-ping rounded-full bg-[#D6A84F]/25 motion-reduce:hidden" />
@@ -860,7 +907,7 @@ export default function AuthPage({ onBack, onLogin }) {
               </h3>
 
               <p className="mt-3 text-sm leading-6 text-slate-600">
-                We've sent a verification link to:
+                We've sent a 6-digit code to:
               </p>
 
               <p className="mt-2 break-all font-bold text-[#142B45]">
@@ -868,46 +915,30 @@ export default function AuthPage({ onBack, onLogin }) {
               </p>
 
               <p className="mt-4 text-sm leading-6 text-slate-500">
-                Please open your inbox and click the verification link to
-                activate your EDULAB account.
+                Enter your 6-digit code below to activate your EDULAB account.
               </p>
             </div>
 
-            <div className="text-center text-xs leading-5 text-slate-400">
-              Didn't receive the email? Check your spam folder or request
-              another verification email.
+            <div>
+              <label className={`${labelClass} text-center`}>
+                Verification Code
+              </label>
+              <CodeInput
+                value={verificationCode}
+                onChange={setVerificationCode}
+                disabled={loading}
+              />
             </div>
 
-            <button
-              type="button"
-              onClick={handleResendVerification}
-              disabled={loading || cooldown > 0}
-              className="w-full rounded-xl border border-[#D6A84F] px-5 py-3.5 font-bold text-[#96702D] transition hover:bg-[#D6A84F]/10 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {loading
-                ? "Please wait..."
-                : cooldown > 0
-                ? `Resend available in ${cooldown}s`
-                : "Resend Verification Email"}
-            </button>
-          </>
-        )}
+            {submitButton("Verify Email", verificationCode.length !== CODE_LENGTH)}
 
-        {verificationStatus === "verifying" && (
-          <div className="py-10 text-center">
-            <Loader2
-              size={46}
-              className="mx-auto animate-spin text-[#B88B38]"
-            />
+            <div className="text-center text-xs leading-5 text-slate-400">
+              Didn't receive the email? Check your spam folder or request a
+              new code.
+            </div>
 
-            <h3 className="mt-5 font-display text-xl font-bold text-[#142B45]">
-              Verifying Your Email
-            </h3>
-
-            <p className="mt-2 text-sm text-slate-500">
-              Please wait while we verify your account.
-            </p>
-          </div>
+            {resendButton(handleResendVerification)}
+          </form>
         )}
 
         {verificationStatus === "verified" && (
@@ -925,11 +956,6 @@ export default function AuthPage({ onBack, onLogin }) {
               email and password.
             </p>
 
-            <p className="mt-3 text-xs leading-5 text-slate-400">
-              If EDULAB is still open in another tab, it has been updated
-              too. You can close either tab.
-            </p>
-
             <button
               type="button"
               onClick={() => {
@@ -944,59 +970,7 @@ export default function AuthPage({ onBack, onLogin }) {
           </div>
         )}
 
-        {verificationStatus === "error" && (
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-red-100 bg-red-50 p-6 text-center">
-              <AlertCircle size={40} className="mx-auto text-red-500" />
-
-              <h3 className="mt-4 font-display text-lg font-bold text-red-800">
-                Verification Failed
-              </h3>
-
-              <p className="mt-2 text-sm leading-6 text-red-700">
-                Your verification link may be invalid, expired, or already
-                used.
-              </p>
-            </div>
-
-            <div>
-              <label className={labelClass} htmlFor="verificationEmail">
-                Registered Email Address
-              </label>
-
-              <div className="group relative">
-                <Mail
-                  size={18}
-                  className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400 transition-colors duration-200 group-focus-within:text-[#B88B38]"
-                />
-                <input
-                  id="verificationEmail"
-                  type="email"
-                  value={verificationEmail}
-                  onChange={(e) => setVerificationEmail(e.target.value)}
-                  placeholder="e.g. student@university.edu"
-                  autoComplete="off"
-                  className={inputClass}
-                />
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleResendVerification}
-              disabled={loading || cooldown > 0}
-              className="w-full rounded-xl bg-[#142B45] px-5 py-3.5 font-bold text-white transition hover:bg-[#1d3b5d] disabled:opacity-50"
-            >
-              {loading
-                ? "Please wait..."
-                : cooldown > 0
-                ? `Resend available in ${cooldown}s`
-                : "Resend Verification Email"}
-            </button>
-          </div>
-        )}
-
-        {backToLogin}
+        {verificationStatus !== "verified" && backToLogin}
       </div>
     );
   };
@@ -1142,10 +1116,11 @@ export default function AuthPage({ onBack, onLogin }) {
           )}
 
           <p className="text-sm leading-6 text-slate-500">
-            Submit your registered email address to request a password reset.
+            Enter your registered email address and we'll send you a 6-digit
+            code to reset your password.
           </p>
 
-          {submitButton("Request Password Reset")}
+          {submitButton("Send Reset Code")}
 
           {backToLogin}
         </form>
@@ -1155,6 +1130,24 @@ export default function AuthPage({ onBack, onLogin }) {
     if (mode === "reset") {
       return (
         <form onSubmit={handleResetPassword} className="space-y-5">
+          <div className="rounded-2xl border border-[#D6A84F]/25 bg-[#D6A84F]/[0.07] p-5 text-center">
+            <p className="text-sm leading-6 text-slate-600">
+              Enter the 6-digit code we sent to
+            </p>
+            <p className="mt-1 break-all font-bold text-[#142B45]">
+              {resetEmail}
+            </p>
+          </div>
+
+          <div>
+            <label className={`${labelClass} text-center`}>Reset Code</label>
+            <CodeInput
+              value={resetCode}
+              onChange={setResetCode}
+              disabled={loading}
+            />
+          </div>
+
           {renderPassword(
             "newPassword",
             "New Password",
@@ -1169,7 +1162,11 @@ export default function AuthPage({ onBack, onLogin }) {
             { matchWith: form.newPassword }
           )}
 
-          {submitButton("Reset Password")}
+          {submitButton("Reset Password", resetCode.length !== CODE_LENGTH)}
+
+          {resendButton(handleResendResetCode)}
+
+          {backToLogin}
         </form>
       );
     }
@@ -1195,9 +1192,9 @@ export default function AuthPage({ onBack, onLogin }) {
     verify:
       verificationStatus === "verified"
         ? "Your email address has been successfully verified."
-        : "Complete your student account verification.",
+        : "Enter the 6-digit code to verify your account.",
     forgot: "We'll help you regain access to your account.",
-    reset: "Choose a strong password for your account.",
+    reset: "Enter your code and choose a strong password.",
   };
 
   const showSwitch = mode === "login" || mode === "register";
@@ -1288,7 +1285,10 @@ export default function AuthPage({ onBack, onLogin }) {
         </div>
 
         {/* scrollable body */}
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-6 sm:px-8 sm:py-7">
+        <div
+          data-lenis-prevent
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-6 sm:px-8 sm:py-7"
+        >
           {showSwitch && (
             <div
               role="tablist"

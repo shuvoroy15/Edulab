@@ -149,6 +149,7 @@ function BookCard({ book, index, isNew, shown }) {
               src={book.image}
               alt={`${book.title} book cover`}
               loading="lazy"
+              decoding="async"
               onError={() => setFailed(true)}
               className="h-full max-w-full rounded-[3px] object-contain shadow-[0_18px_30px_-12px_rgba(20,43,69,0.5)]"
             />

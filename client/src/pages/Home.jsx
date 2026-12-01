@@ -12,6 +12,7 @@ import Footer from "../components/home/Footer";
 
 export default function Home({
   user,
+  onEditProfile,
   checkingSession,
   profileMenuRef,
   profileMenuOpen,
@@ -30,6 +31,7 @@ export default function Home({
     <>
       <Header
         user={user}
+        onEditProfile={onEditProfile}
         checkingSession={checkingSession}
         profileMenuRef={profileMenuRef}
         profileMenuOpen={profileMenuOpen}
