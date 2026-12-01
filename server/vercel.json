@@ -6,3 +6,4 @@
     { "path": "/api/cron/cleanup-otp", "schedule": "0 0 * * *" }
   ]
 }
+
