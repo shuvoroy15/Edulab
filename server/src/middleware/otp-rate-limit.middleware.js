@@ -1,13 +1,11 @@
 const buckets = new Map();
 const WINDOW_MS = 15 * 60 * 1000;
 
-const cleanupTimer = setInterval(() => {
-  const now = Date.now();
+function removeExpiredBuckets(now) {
   for (const [key, bucket] of buckets) {
     if (bucket.resetAt <= now) buckets.delete(key);
   }
-}, WINDOW_MS);
-cleanupTimer.unref();
+}
 
 function isLimited(key, max, now) {
   let bucket = buckets.get(key);
@@ -30,6 +28,7 @@ export function otpRateLimit({
 }) {
   return (req, res, next) => {
     const now = Date.now();
+    removeExpiredBuckets(now);
     const email = typeof req.body?.email === "string"
       ? req.body.email.trim().toLowerCase()
       : "missing-email";

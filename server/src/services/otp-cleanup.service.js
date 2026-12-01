@@ -1,4 +1,5 @@
 import prisma from "../config/database.js";
+import { allSettledOrThrow } from "../utils/all-settled-or-throw.js";
 
 export async function cleanupExpiredOtpCodes(now = new Date()) {
   const where = {
@@ -8,7 +9,7 @@ export async function cleanupExpiredOtpCodes(now = new Date()) {
     ],
   };
 
-  const [verification, reset] = await Promise.all([
+  const [verification, reset] = await allSettledOrThrow([
     prisma.emailVerificationToken.deleteMany({ where }),
     prisma.passwordResetToken.deleteMany({ where }),
   ]);

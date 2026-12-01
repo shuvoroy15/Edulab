@@ -8,15 +8,13 @@ import {
   verifyOtpCode,
 } from "../utils/token.js";
 import { authCookieOptions } from "../utils/auth-cookie.js";
-
-import {
-  removeProfilePhotoFile,
-} from "../middleware/upload.middleware.js";
+import { allSettledOrThrow } from "../utils/all-settled-or-throw.js";
 
 import {
   sendVerificationEmail,
   sendPasswordResetEmail,
 } from "../services/email.service.js";
+import { profilePhotoStorage } from "../services/profile-photo-storage.service.js";
 
 // ======================================
 // EMAIL CODE SETTINGS
@@ -27,20 +25,19 @@ const CODE_RESEND_COOLDOWN_MS = 30 * 1000;
 const MAX_CODE_ATTEMPTS = 5; // wrong guesses allowed per code
 const recentCodeEmails = new Map();
 
-const codeEmailCleanupTimer = setInterval(() => {
-  const cutoff = Date.now() - CODE_RESEND_COOLDOWN_MS;
+function removeExpiredRecentCodeEmails(now) {
+  const cutoff = now - CODE_RESEND_COOLDOWN_MS;
   for (const [userId, createdAt] of recentCodeEmails) {
     if (createdAt <= cutoff) recentCodeEmails.delete(userId);
   }
-}, CODE_RESEND_COOLDOWN_MS);
-codeEmailCleanupTimer.unref();
+}
 
 function normalizeEmail(email) {
   return email.trim().toLowerCase();
 }
 
 async function getLatestCodeCreatedAt(userId) {
-  const [verification, reset] = await Promise.all([
+  const [verification, reset] = await allSettledOrThrow([
     prisma.emailVerificationToken.findFirst({
       where: { userId },
       orderBy: { createdAt: "desc" },
@@ -58,6 +55,7 @@ async function getLatestCodeCreatedAt(userId) {
 
 function reserveCodeEmail(userId) {
   const now = Date.now();
+  removeExpiredRecentCodeEmails(now);
   const previous = recentCodeEmails.get(userId);
   if (previous && now - previous < CODE_RESEND_COOLDOWN_MS) return false;
   recentCodeEmails.set(userId, now);
@@ -163,9 +161,7 @@ async function issueVerificationCode(user, { bypassCooldown = false } = {}) {
 // ======================================
 
 export async function registerStudent(req, res, next) {
-  const uploadedPhotoPath = req.file
-    ? `/uploads/profile-photos/${req.file.filename}`
-    : null;
+  let uploadedPhotoUrl = null;
 
   try {
     const {
@@ -179,18 +175,25 @@ export async function registerStudent(req, res, next) {
 
     const normalizedEmail = normalizeEmail(email);
 
-    const existingUser = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
-      select: {
-        id: true,
-        email: true,
-        fullName: true,
-        isVerified: true,
-      },
-    });
+    const [existingUser, existingStudent] = await allSettledOrThrow([
+      prisma.user.findUnique({
+        where: { email: normalizedEmail },
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          isVerified: true,
+        },
+      }),
+      studentId
+        ? prisma.user.findUnique({
+            where: { studentId: studentId.trim() },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
     if (existingUser) {
-      await removeProfilePhotoFile(uploadedPhotoPath);
       if (!existingUser.isVerified) {
         const result = await issueVerificationCode(existingUser);
         if (result.status !== 200) {
@@ -212,22 +215,17 @@ export async function registerStudent(req, res, next) {
       });
     }
 
-    if (studentId) {
-      const existingStudent = await prisma.user.findUnique({
-        where: { studentId: studentId.trim() },
+    if (existingStudent) {
+      return res.status(409).json({
+        success: false,
+        message: "This Student ID is already registered.",
       });
-
-      if (existingStudent) {
-        await removeProfilePhotoFile(uploadedPhotoPath);
-
-        return res.status(409).json({
-          success: false,
-          message: "This Student ID is already registered.",
-        });
-      }
     }
 
     const passwordHash = await bcrypt.hash(password, 12);
+    uploadedPhotoUrl = req.file
+      ? await profilePhotoStorage.upload(req.file)
+      : null;
 
     const verificationCode = generateOtpCode();
     const expiresAt = new Date(Date.now() + CODE_TTL_MS);
@@ -239,7 +237,7 @@ export async function registerStudent(req, res, next) {
           fullName: fullName.trim(),
           email: normalizedEmail,
           passwordHash,
-          profilePhoto: uploadedPhotoPath,
+          profilePhoto: uploadedPhotoUrl,
           studentId: studentId?.trim() || null,
           semester: semester?.trim() || null,
           phone: phone?.trim() || null,
@@ -299,7 +297,7 @@ export async function registerStudent(req, res, next) {
       user,
     });
   } catch (error) {
-    await removeProfilePhotoFile(uploadedPhotoPath);
+    await profilePhotoStorage.remove(uploadedPhotoUrl);
 
     if (error.code === "P2002") {
       const existingUser = await prisma.user.findUnique({
@@ -808,9 +806,7 @@ export async function updateProfile(req, res, next) {
 // ======================================
 
 export async function updateProfilePhoto(req, res, next) {
-  const uploadedPhotoPath = req.file
-    ? `/uploads/profile-photos/${req.file.filename}`
-    : null;
+  let uploadedPhotoUrl = null;
 
   try {
     if (!req.file) {
@@ -820,12 +816,14 @@ export async function updateProfilePhoto(req, res, next) {
       });
     }
 
+    uploadedPhotoUrl = await profilePhotoStorage.upload(req.file);
+
     const updatedUser = await prisma.user.update({
       where: {
         id: req.user.id,
       },
       data: {
-        profilePhoto: uploadedPhotoPath,
+        profilePhoto: uploadedPhotoUrl,
       },
       select: {
         id: true,
@@ -840,7 +838,7 @@ export async function updateProfilePhoto(req, res, next) {
       },
     });
 
-    await removeProfilePhotoFile(req.user.profilePhoto);
+    await profilePhotoStorage.remove(req.user.profilePhoto);
 
     return res.status(200).json({
       success: true,
@@ -848,7 +846,7 @@ export async function updateProfilePhoto(req, res, next) {
       user: updatedUser,
     });
   } catch (error) {
-    await removeProfilePhotoFile(uploadedPhotoPath);
+    await profilePhotoStorage.remove(uploadedPhotoUrl);
     next(error);
   }
 }

@@ -1,27 +1,31 @@
-export function resolveClientOrigin(clientUrl, nodeEnv) {
-  const configuredUrl =
-    clientUrl ||
-    (nodeEnv === "production" ? "" : "http://localhost:5173");
+export function resolveClientOrigins(frontendUrl, nodeEnv) {
+  const configuredUrls = frontendUrl
+    ? frontendUrl.split(",").map((url) => url.trim()).filter(Boolean)
+    : nodeEnv === "production"
+      ? []
+      : ["http://localhost:5173"];
 
-  if (!configuredUrl) {
-    throw new Error("CLIENT_URL must be configured in production.");
+  if (configuredUrls.length === 0) {
+    throw new Error("FRONTEND_URL must be configured in production.");
   }
 
-  let url;
+  return configuredUrls.map((configuredUrl) => {
+    let url;
 
-  try {
-    url = new URL(configuredUrl);
-  } catch {
-    throw new Error("CLIENT_URL must be a valid absolute URL.");
-  }
+    try {
+      url = new URL(configuredUrl);
+    } catch {
+      throw new Error("FRONTEND_URL must contain valid absolute URLs.");
+    }
 
-  if (!["http:", "https:"].includes(url.protocol)) {
-    throw new Error("CLIENT_URL must use HTTP or HTTPS.");
-  }
+    if (!["http:", "https:"].includes(url.protocol)) {
+      throw new Error("FRONTEND_URL URLs must use HTTP or HTTPS.");
+    }
 
-  if (nodeEnv === "production" && url.protocol !== "https:") {
-    throw new Error("CLIENT_URL must use HTTPS in production.");
-  }
+    if (nodeEnv === "production" && url.protocol !== "https:") {
+      throw new Error("FRONTEND_URL URLs must use HTTPS in production.");
+    }
 
-  return url.origin;
+    return url.origin;
+  });
 }

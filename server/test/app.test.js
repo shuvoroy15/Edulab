@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 import test, { after, before } from "node:test";
 import app from "../src/app.js";
 import prisma from "../src/config/database.js";
-import { removeProfilePhotoFile } from "../src/middleware/upload.middleware.js";
+import { profilePhotoStorage } from "../src/services/profile-photo-storage.service.js";
 
 let server;
 let baseUrl;
@@ -29,7 +29,11 @@ after(async () => {
 test("health and unauthenticated auth endpoints respond safely", async () => {
   const health = await fetch(`${baseUrl}/api/health`);
   assert.equal(health.status, 200);
-  assert.equal((await health.json()).success, true);
+  assert.deepEqual(await health.json(), { ok: true });
+
+  const root = await fetch(`${baseUrl}/`);
+  assert.equal(root.status, 200);
+  assert.equal((await root.json()).ok, true);
 
   const currentUser = await fetch(`${baseUrl}/api/auth/me`);
   assert.equal(currentUser.status, 401);
@@ -39,7 +43,7 @@ test("health and unauthenticated auth endpoints respond safely", async () => {
     headers: {
       "Content-Type": "application/json",
       Origin: new URL(
-        process.env.CLIENT_URL || "http://localhost:5173"
+        process.env.FRONTEND_URL?.split(",")[0] || "http://localhost:5173"
       ).origin,
     },
     body: JSON.stringify({ fullName: "Unauthenticated Update" }),
@@ -53,7 +57,7 @@ test("health and unauthenticated auth endpoints respond safely", async () => {
       headers: {
         "Content-Type": "application/json",
         Origin: new URL(
-          process.env.CLIENT_URL || "http://localhost:5173"
+          process.env.FRONTEND_URL?.split(",")[0] || "http://localhost:5173"
         ).origin,
       },
       body: JSON.stringify({}),
@@ -68,7 +72,7 @@ test("health and unauthenticated auth endpoints respond safely", async () => {
       headers: {
         "Content-Type": "application/json",
         Origin: new URL(
-          process.env.CLIENT_URL || "http://localhost:5173"
+          process.env.FRONTEND_URL?.split(",")[0] || "http://localhost:5173"
         ).origin,
       },
       body: JSON.stringify({
@@ -82,6 +86,7 @@ test("health and unauthenticated auth endpoints respond safely", async () => {
 });
 
 test("state-changing requests reject untrusted browser origins", async () => {
+  assert.equal(app.get("trust proxy"), 1);
   const response = await fetch(`${baseUrl}/api/auth/logout`, {
     method: "POST",
     headers: {
@@ -92,7 +97,7 @@ test("state-changing requests reject untrusted browser origins", async () => {
   assert.equal(response.status, 403);
 
   const allowedOrigin = new URL(
-    process.env.CLIENT_URL || "http://localhost:5173"
+    process.env.FRONTEND_URL?.split(",")[0] || "http://localhost:5173"
   ).origin;
   const logout = await fetch(`${baseUrl}/api/auth/logout`, {
     method: "POST",
@@ -105,10 +110,34 @@ test("state-changing requests reject untrusted browser origins", async () => {
   assert.match(logout.headers.get("set-cookie"), /edulab_token=;/);
 });
 
-test("authenticated students can upload and retrieve profile photos", async () => {
+test("OTP rate limits use the client IP forwarded by Vercel", async () => {
+  const origin =
+    process.env.FRONTEND_URL?.split(",")[0] || "http://localhost:5173";
+  const forwardedIp = `203.0.113.${Math.floor(Math.random() * 200) + 1}`;
+  let finalStatus;
+
+  for (let attempt = 0; attempt < 11; attempt += 1) {
+    const response = await fetch(`${baseUrl}/api/auth/resend-verification`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: origin,
+        "X-Forwarded-For": forwardedIp,
+      },
+      body: JSON.stringify({}),
+    });
+    finalStatus = response.status;
+  }
+
+  assert.equal(finalStatus, 429);
+});
+
+test("authenticated students can upload a Cloudinary profile photo URL", async () => {
   const previousSecret = process.env.JWT_SECRET;
   const originalFindUnique = prisma.user.findUnique;
   const originalUpdate = prisma.user.update;
+  const originalUpload = profilePhotoStorage.upload;
+  const originalRemove = profilePhotoStorage.remove;
   const secret = "profile-photo-test-secret";
   const user = {
     id: 52,
@@ -123,14 +152,17 @@ test("authenticated students can upload and retrieve profile photos", async () =
     isActive: true,
     tokenVersion: 0,
   };
-  let uploadedPhotoPath;
+  let uploadedPhotoUrl;
 
   process.env.JWT_SECRET = secret;
   prisma.user.findUnique = async () => user;
   prisma.user.update = async ({ data }) => {
-    uploadedPhotoPath = data.profilePhoto;
+    uploadedPhotoUrl = data.profilePhoto;
     return { ...user, ...data };
   };
+  profilePhotoStorage.upload = async () =>
+    "https://res.cloudinary.com/test-cloud/image/upload/v1/edulab/profile-photos/photo.png";
+  profilePhotoStorage.remove = async () => {};
 
   try {
     const token = jwt.sign(
@@ -153,7 +185,7 @@ test("authenticated students can upload and retrieve profile photos", async () =
       method: "PATCH",
       headers: {
         Origin: new URL(
-          process.env.CLIENT_URL || "http://localhost:5173"
+          process.env.FRONTEND_URL?.split(",")[0] || "http://localhost:5173"
         ).origin,
         Cookie: `edulab_token=${token}`,
       },
@@ -162,16 +194,11 @@ test("authenticated students can upload and retrieve profile photos", async () =
 
     assert.equal(upload.status, 200);
     const response = await upload.json();
-    uploadedPhotoPath = response.user.profilePhoto;
-    assert.match(uploadedPhotoPath, /^\/uploads\/profile-photos\/.+\.png$/);
-
-    const photo = await fetch(`${baseUrl}${uploadedPhotoPath}`);
-    assert.equal(photo.status, 200);
-    assert.match(photo.headers.get("content-type"), /image\/png/);
+    uploadedPhotoUrl = response.user.profilePhoto;
+    assert.match(uploadedPhotoUrl, /^https:\/\/res\.cloudinary\.com\//);
   } finally {
-    if (uploadedPhotoPath) {
-      await removeProfilePhotoFile(uploadedPhotoPath);
-    }
+    profilePhotoStorage.upload = originalUpload;
+    profilePhotoStorage.remove = originalRemove;
     prisma.user.findUnique = originalFindUnique;
     prisma.user.update = originalUpdate;
     if (previousSecret === undefined) {
@@ -179,5 +206,34 @@ test("authenticated students can upload and retrieve profile photos", async () =
     } else {
       process.env.JWT_SECRET = previousSecret;
     }
+  }
+});
+
+test("OTP cleanup cron route requires its bearer secret", async () => {
+  const previousSecret = process.env.CRON_SECRET;
+  const originalVerificationDelete =
+    prisma.emailVerificationToken.deleteMany;
+  const originalResetDelete = prisma.passwordResetToken.deleteMany;
+  prisma.emailVerificationToken.deleteMany = async () => ({ count: 2 });
+  prisma.passwordResetToken.deleteMany = async () => ({ count: 3 });
+  process.env.CRON_SECRET = "test-cron-secret";
+
+  try {
+    const unauthorized = await fetch(`${baseUrl}/api/cron/cleanup-otp`);
+    assert.equal(unauthorized.status, 401);
+
+    const authorized = await fetch(`${baseUrl}/api/cron/cleanup-otp`, {
+      headers: { Authorization: "Bearer test-cron-secret" },
+    });
+    assert.equal(authorized.status, 200);
+    assert.deepEqual(await authorized.json(), {
+      success: true,
+      deletedCount: 5,
+    });
+  } finally {
+    prisma.emailVerificationToken.deleteMany = originalVerificationDelete;
+    prisma.passwordResetToken.deleteMany = originalResetDelete;
+    if (previousSecret === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previousSecret;
   }
 });

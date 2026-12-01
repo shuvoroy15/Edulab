@@ -24,7 +24,6 @@ import { authCookieOptions } from "../utils/auth-cookie.js";
 
 import {
   uploadProfilePhoto,
-  removeProfilePhotoFile,
 } from "../middleware/upload.middleware.js";
 
 const router = Router();
@@ -216,16 +215,10 @@ const profileValidation = [
 // VALIDATION MIDDLEWARE
 // ======================================
 
-async function validateRequest(req, res, next) {
+function validateRequest(req, res, next) {
   const errors = validationResult(req);
 
   if (!errors.isEmpty()) {
-    if (req.file) {
-      await removeProfilePhotoFile(
-        `/uploads/profile-photos/${req.file.filename}`
-      );
-    }
-
     return res.status(400).json({
       success: false,
       message: "Validation failed.",

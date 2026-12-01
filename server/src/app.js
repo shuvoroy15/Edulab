@@ -2,20 +2,18 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
-import path from "path";
-import { fileURLToPath } from "url";
 
 import authRoutes from "./routes/auth.routes.js";
-import { resolveClientOrigin } from "./config/client-origin.js";
+import cronRoutes from "./routes/cron.routes.js";
+import { resolveClientOrigins } from "./config/client-origin.js";
 
 const app = express();
-const clientOrigin = resolveClientOrigin(
-  process.env.CLIENT_URL,
+const clientOrigins = resolveClientOrigins(
+  process.env.FRONTEND_URL,
   process.env.NODE_ENV
 );
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+app.set("trust proxy", 1);
 
 // ======================================
 // SECURITY MIDDLEWARE
@@ -28,7 +26,7 @@ app.use(
 );
 
 app.use(cors({
-  origin: clientOrigin,
+  origin: clientOrigins,
   credentials: true,
 }));
 
@@ -36,7 +34,7 @@ app.use((req, res, next) => {
   if (
     ["POST", "PUT", "PATCH", "DELETE"].includes(req.method) &&
     req.get("origin") &&
-    req.get("origin") !== clientOrigin
+    !clientOrigins.includes(req.get("origin"))
   ) {
     return res.status(403).json({
       success: false,
@@ -46,23 +44,6 @@ app.use((req, res, next) => {
 
   next();
 });
-
-// ======================================
-// STATIC PROFILE PHOTO FILES
-// ======================================
-
-const uploadsDirectory = process.env.UPLOAD_DIR
-  ? path.resolve(process.env.UPLOAD_DIR)
-  : path.resolve(__dirname, "../uploads");
-
-app.use(
-  "/uploads",
-  express.static(uploadsDirectory, {
-    index: false,
-    dotfiles: "deny",
-    maxAge: "7d",
-  })
-);
 
 // ======================================
 // BODY & COOKIE PARSER
@@ -77,11 +58,11 @@ app.use(cookieParser());
 // ======================================
 
 app.get("/api/health", (_req, res) => {
-  res.status(200).json({
-    success: true,
-    name: "Edulab API",
-    message: "Edulab backend is running",
-  });
+  res.status(200).json({ ok: true });
+});
+
+app.get("/", (_req, res) => {
+  res.status(200).json({ ok: true, message: "Edulab API" });
 });
 
 // ======================================
@@ -89,6 +70,7 @@ app.get("/api/health", (_req, res) => {
 // ======================================
 
 app.use("/api/auth", authRoutes);
+app.use("/api/cron", cronRoutes);
 
 // ======================================
 // 404 HANDLER

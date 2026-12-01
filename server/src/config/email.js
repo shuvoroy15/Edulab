@@ -20,6 +20,12 @@ function getTransporter() {
       host: process.env.BREVO_SMTP_HOST || "smtp-relay.brevo.com",
       port,
       secure: port === 465,
+      pool: true,
+      maxConnections: 2,
+      maxMessages: 100,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 20_000,
       auth: {
         user,
         pass,

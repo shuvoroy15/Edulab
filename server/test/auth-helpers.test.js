@@ -8,28 +8,32 @@ import {
   verifyOtpCode,
 } from "../src/utils/token.js";
 import { authCookieOptions } from "../src/utils/auth-cookie.js";
-import { resolveClientOrigin } from "../src/config/client-origin.js";
+import { allSettledOrThrow } from "../src/utils/all-settled-or-throw.js";
+import { resolveClientOrigins } from "../src/config/client-origin.js";
 import {
   validateJwtSecret,
   validateOtpSecret,
 } from "../src/config/security.js";
 
-test("production client origins must be explicit HTTPS origins", () => {
+test("production frontend origins must be explicit HTTPS URLs", () => {
   assert.throws(
-    () => resolveClientOrigin(undefined, "production"),
-    /CLIENT_URL must be configured in production/
+    () => resolveClientOrigins(undefined, "production"),
+    /FRONTEND_URL must be configured in production/
   );
   assert.throws(
-    () => resolveClientOrigin("http://library.example", "production"),
-    /CLIENT_URL must use HTTPS in production/
+    () => resolveClientOrigins("http://library.example", "production"),
+    /FRONTEND_URL URLs must use HTTPS in production/
   );
-  assert.equal(
-    resolveClientOrigin("https://library.example/path", "production"),
-    "https://library.example"
+  assert.deepEqual(
+    resolveClientOrigins(
+      "https://library.example/path, https://admin.example",
+      "production"
+    ),
+    ["https://library.example", "https://admin.example"]
   );
-  assert.equal(
-    resolveClientOrigin(undefined, "development"),
-    "http://localhost:5173"
+  assert.deepEqual(
+    resolveClientOrigins(undefined, "development"),
+    ["http://localhost:5173"]
   );
 });
 
@@ -161,4 +165,20 @@ test("production auth cookies use secure cross-site settings", () => {
       process.env.NODE_ENV = previousNodeEnv;
     }
   }
+});
+
+test("parallel operations finish before a failure is propagated", async () => {
+  const failure = new Error("query failed");
+  let siblingFinished = false;
+  const sibling = new Promise((resolve) => {
+    setTimeout(() => {
+      siblingFinished = true;
+      resolve();
+    }, 10);
+  });
+
+  await assert.rejects(
+    allSettledOrThrow([Promise.reject(failure), sibling]),
+    (error) => error === failure && siblingFinished
+  );
 });
